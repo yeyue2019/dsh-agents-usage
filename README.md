@@ -17,7 +17,7 @@
 | `workbuddy` | WorkBuddy（桥接联动，需安装 dsh-connect-workbuddy 桥接插件） | 无需凭据（桥自有登录态） | 月度积分包窗口（页面代取，region=cn，不显示余额） |
 | `trae` | Trae 账号池（桥接联动，需安装 dsh-connect-trae-models 桥接插件） | 无需凭据（桥读桌面端登录态） | 当前服务账号的积分进度（账号积分 + 积分包）（页面代取，只读国内池 region=cn，限频 5 分钟，不显示余额） |
 
-**页面代取机制**：豆包/WorkBuddy/Trae 的额度路由挂在兄弟插件的同源 `/plugins/*` 路由上（浏览器 cookie 才能访问，宿主进程 403），由 Client 页面 fetch 响应体后随 `refresh` 的 `sources` 交回宿主归一化。桥未安装时探测式缺席（404 → 默认查询不显示，点名查询给安装指引）。Trae 池状态路由会逐账号探测上游，客户端对它限频 5 分钟（限频窗口内宿主回放上次读数、不标 stale；强制刷新不受限；读取失败不占窗口，下一轮照常重试）。
+**页面代取机制**：豆包/WorkBuddy/Trae 的额度路由挂在兄弟插件的 `/plugins/*` 路由上（由 DSH 本机 web 服务提供；走页面代取是为了不依赖 `webServer` 服务、对远程/网关部署同样成立——桌面版宿主进程其实也能直连），由 Client 页面 fetch 响应体后随 `refresh` 的 `sources` 交回宿主归一化。桥未安装时探测式缺席（404 → 默认查询不显示，点名查询给安装指引）。Trae 池状态路由会逐账号探测上游，客户端对它限频 5 分钟（限频窗口内宿主回放上次读数、不标 stale；强制刷新不受限；读取失败不占窗口，下一轮照常重试）。
 
 > WorkBuddy 旧版桥 `dsh-workbuddy-bridge` 不暴露余额（只有按会话消耗记账），已确认不可接入；本集成针对 `dsh-connect-workbuddy`（subusage 生态，npm 5.38.16+）。
 
