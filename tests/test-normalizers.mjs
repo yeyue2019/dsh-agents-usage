@@ -193,6 +193,10 @@ assert.equal(wb.extras.some(e => e.value.includes("1 个账号")), false, "WB �
 
 const wbNumeric = normalizeWorkBuddyQuota({ status: "signed-in", accounts: [], credits: 1234 }, api);
 assert.equal(wbNumeric.extras[0].value, "1234", "WB 数字总余额直读");
+// 5.38.16 实测文档：账号行没有行内 credits，积分在顶层（liveFigures）——必须回退顶层。
+const wbTopCredits = normalizeWorkBuddyQuota({ status: "signed-in", accountId: "a1", accounts: [{ id: "a1" }], credits: { total: 8000, packages: [] } }, api);
+assert.equal(wbTopCredits.extras[0].value, "8000", "WB 账号行无 credits 时回退顶层 credits");
+assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-in", creditsError: "upstream 500" }, api), "subusage/http", "WB creditsError 按可重试失败（不是没积分）");
 assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-out" }, api), "subusage/auth", "WB 未登录按 auth（不回落）");
 
 // ── Trae 账号池桥（dsh-connect-trae-models pool status 形状）─────────────────
