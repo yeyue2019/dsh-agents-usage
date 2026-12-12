@@ -1,0 +1,6 @@
+# dsh-agents-usage —— 订阅用量显示。
+# Host: agentsUsage remote（5 家 provider 额度取数 + 显示开关持久化 ~/.dsh/dsh-agents-usage.json）
+# Client: 模型选择器旁用量药丸 + 设置页状态卡片（settings.section）
+- insert:
+    - id: agents-usage
+      name: dsh-agents-usage

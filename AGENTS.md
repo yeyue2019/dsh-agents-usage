@@ -1,0 +1,41 @@
+# dsh-agents-usage 维护约定
+
+## 目的与边界
+
+在 DSH 对话输入区显示当前模型提供商的订阅额度或余额，并提供设置页状态卡片。插件不注册模型路由；凭据只读环境变量，不提供手动输入，不落盘任何秘密。架构参考 dsh-subusage（QuotaEntry / 窗口归一化 / 连坐 / wire lossless / retainPrevious），按最小骨架裁剪。
+
+## 结构与设计
+
+- `lib/index.js` 是 Host 实现：PROVIDERS 注册表、env-only 凭据解析（凭据服务 → 启动环境两级）、取数、60s TTL 内存缓存、设置持久化、RPC（read/refresh/save）。**不缓存失败行**：失败行只在当次响应返回，下一轮轮询自然重试；可重试失败且上次成功过时回放旧数据并标 `freshness:"stale"`（retainPrevious），认证失败不回落。
+- **凭据永不落盘**：`~/.dsh/dsh-agents-usage.json` 只存 `{ revision, visibility }`。没有手动 Key、没有 Cookie、没有续期材料——不需要 secret-box。新增任何会写秘密的功能前，先恢复加密层再谈功能。
+- **双源 provider 的判定顺序**：DeepSeek 先看本机 `deepseekAccount` 服务（`getState()?.status === "credential-stored"` 才算就绪；getState 抛错按未就绪），就绪走 `getBalance()`、返回 null（登录失效）如实报 auth **不静默换源**；未就绪才走 Key 解析。MiMo 按 Key 类型自动选端点：先试套餐端点（token_plan），**仅认证失败**回落余额端点（balance），非认证失败（网络/5xx/形状）不回落。no-key 文案要覆盖双源（账号 + Key）两种途径。
+- **`ctx.effect(fn)` 的契约**：fn 在插件启动时立即执行，**返回值才是卸载回调**——注册清理必须写 `ctx.effect(() => () => dispose())`（双箭头）；写成单箭头会在启动瞬间自毁（2026-12-12 实际踩过：服务每条 RPC 回「服务已卸载」）。
+- **provider 模块化**：归一化纯函数在 `lib/providers/{shared,subscriptions,balances}.js`，只经 `createWindowApi({ failure })` 与宿主通信（windowRow / windowKindFromSeconds / cascadeRateLimited / numeric），不直引 DSH 核心包、不取数。`now`/`fetch`/`io` 全部可注入（Service 构造 options），测试零网络零落盘。
+- **新增一家 provider**：`PROVIDERS` 加一行（envName + usageUrl）→ `lib/providers/*` 写归一化纯函数 → `fetchProvider` 加一个分支 → Client `PROVIDER_META`/`PROVIDER_ORDER`（+ 必要的 `ROUTE_PROVIDER_ALIAS` 别名）→ `tests/test-contract.mjs` 双端比对自动把关 → 计数断言（smoke 的 "5 家"）与 README 表同步。
+- `lib/client.js` 是 Client 实现：不引 Node 模块，只 require 宿主注入的 `react`；装配经 `inject: ["slots", "locale", "remote"]` + `ctx.inject(["modelDirectories"])`。设置页只有显示开关与状态卡片（无凭据输入框）。**药丸外层是 block 容器右对齐**：多个插件注册同一槽时药丸一上一下堆叠（内联元素会被挤成一行两列）；槽容器是 flex 行布局时该写法宽度自动、不劣于 inline。
+- **双端同步表**：Client `PROVIDER_META`/`PROVIDER_ORDER`/`ROUTE_PROVIDER_ALIAS` 与 Host `PROVIDERS`/`IDS` 同源，RPC descriptors 逐字段镜像——由 `tests/test-contract.mjs` 比对，改一处必须同步另一端并跑 `npm test`。
+- `lib/wire-json.js` 是 wire 边界唯一净化点：所有 RPC 返回过 `wireJson()`。字段缺席就不要写属性（条件展开），净化只是兜底不是借口。
+
+## 设计不变量（改代码前先读）
+
+- **不猜**：字段缺失不补 0、未知单位/档位保留原文或退安全值、百分比一律「已用」口径、余额不足是行动项徽标不是 0 元余额。
+- **显示不编造**：缺数字不画耗尽；连坐（cascade）不改写读数——受连累窗口保留自己的真实百分比。
+- **数字口径只定义一处**：windowRow 截断、档位划分、排序、连坐都在 `lib/providers/shared.js`；不要在任何地方复刻第二份。
+- **失败带语义**：`failure(code, message, retryable)`；retryable 蕴含 retainPrevious。401/403 归 `subusage/auth` 不可重试，429/5xx 归 rate-limit/http 可重试。
+- **配置 codec 双 parse 幂等**：typert 网关入站先用 codec parse 一次，`persist` 前可能再 parse 一次——`parseSettings` 里任何改名/展开都必须认得自己展开后的形状（当前白名单透传天然幂等）。
+- **revision 冲突**：save 带可选 `expectedRevision`，对不上报 `subusage/config-changed`，防多窗口互相覆盖。
+- **设置页视觉**：中性色由 `currentColor` 的 `color-mix` 派生，告警色用固定 TONE 表（ok/warn/error），不写死深浅主题背景；inline style 为主，暂不引入注入 CSS。
+
+## 已知简化（升级路径，不是缺陷）
+
+- 无暂存层（snapshot-store）与后台 sweep：重启后第一轮轮询重新拉取；要补时从 dsh-subusage 移植 `snapshot-store.js` 并让 read 支持 `cachedOnly`。
+- 无退避调度（retryAt 指数退避）：失败 provider 每轮轮询重试，5 家规模可接受；要补时移植 `scheduleRetry`。
+- wire 契约是 v0.1.0 式 `{windows, extras}`（dsh-subusage 的 QuotaEntry 双轨 `quotas` 契约留到需要多账户/分池/聚合时再引入）。
+- store 的全量合并可能覆盖并发点名刷新的在途结果（dsh-subusage 用 metadataSequence 解决）；出现实际症状时再移植。
+- MiMo 官方 API 双端点已实机接线（套餐端点订阅 Key 实测通过；字段形状来自社区实测 magpie#8464 / cc-switch#2488）：`object:"token_plan"` → 套餐余量窗口（period 为 UTC 空格分隔格式，转 ISO）；`object:"balance"` → `balance_infos[].total_available` 官方三项合计。官方字段变更时改 `lib/providers/balances.js` 并补两个形状的回归。
+
+## 验收
+
+- 修改后运行 `npm test`（隔离回归 + 契约比对）；隔离测试不替代真实账号验收。
+- `node --check lib/index.js && node --check lib/client.js` 过语法。
+- 本地安装：`npm pack` 后 `dsh plugin --profile <目标> add ./dsh-agents-usage-<版本>.tgz`；重载需 Host 与 Client 一起生效。

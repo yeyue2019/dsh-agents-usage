@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.tgz
+.idea/
+debug/
+# 旧仓库损坏 .git 的本地备份（含旧项目历史对象），永不入库
+.git-broken-backup/

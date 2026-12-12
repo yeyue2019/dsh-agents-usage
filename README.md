@@ -1,1 +1,49 @@
 # dsh-agents-usage
+
+**订阅用量显示** —— DSH（DeepSeek Harness）插件：在对话输入区模型选择器旁显示当前模型商的订阅额度或余额，点开看窗口明细、重置时间与余额；设置页是状态卡片列表。
+
+设计参考 [dsh-subusage](https://github.com/KouzakiUmi/dsh-subusage) 的架构（窗口归一化、连坐口径、wire lossless、retainPrevious 失败语义），按「最小骨架」裁剪：只做 API Key → 服务商列表 → 剩余额度一条主线。
+
+## 支持的提供商（5 家，凭据只读环境变量）
+
+| provider id | 提供商 | 环境变量 | 形态 |
+|---|---|---|---|
+| `zai-coding-cn` | GLM Coding Plan（Z.ai） | `ZAI_CODING_CN_API_KEY` | 5h / 周窗口 |
+| `kimi-coding` | Kimi Code Plan | `KIMI_CODING_API_KEY` | 5h / 7 天 / 月窗口 |
+| `minimax-cn` | MiniMax M Plan | `MINIMAX_CN_API_KEY` | 5h / 周窗口 |
+| `deepseek` | DeepSeek（双源自动：本机账号已登录 → 账号余额；否则回落 API Key） | `DEEPSEEK_API_KEY`（仅 API 路径需要） | 账户余额 |
+| `xiaomi-token-plan-cn` | Xiaomi MIMO Token Plan（官方 API，按 Key 类型自动选端点） | `XIAOMI_TOKEN_PLAN_CN_API_KEY`（即路由 apiKeyEnv） | 订阅 Key → 套餐余量窗口；按量 Key → 余额 |
+
+**凭据不手动输入、不落盘**：解析顺序为 DSH 凭据服务（provider 配置保存的 Key）→ 启动环境变量。插件配置文件只存显示开关（`~/.dsh/dsh-agents-usage.json`），无任何秘密。
+
+## 本地安装
+
+```console
+# 在本仓库目录打包，然后按目标 Profile 安装（web 是示例名，替换为实际 Profile）
+npm pack
+dsh plugin --profile web add ./dsh-agents-usage-0.1.0.tgz
+```
+
+也可直接试目录路径安装（以 `dsh plugin --help` 实际支持的形态为准）。安装后按部署方式重载 DSH，让 Host 与 Client 一起生效。
+
+1. **确认凭据**：对应提供商的环境变量（或 DSH 提供商配置里保存的 Key）存在。
+2. **回到对话**：选择该提供商的模型，输入区出现用量药丸；点开看明细。
+3. **设置页**：系统设置 → 订阅用量。每家一张状态卡：开关、读取状态、窗口余量、余额、刷新按钮。没有 Key 的行会提示该设置哪个环境变量。
+
+## 开发
+
+```console
+npm test    # 隔离回归：桩网络、隔离文件系统、双端契约比对
+```
+
+- 零 npm 依赖：测试用桩替换 `@deepseek-ai/*` 核心包 import，每文件独立进程。
+- 模块地图与设计约定见 [AGENTS.md](AGENTS.md)。
+- 双端同步表（provider 表 / RPC descriptors / 路由别名）由 `tests/test-contract.mjs` 逐键比对，改一处必须同步另一端。
+
+## 当前边界（有意为之）
+
+- 只显示用量，不注册模型路由；数字仅供参考，不是计费依据。
+- 读取失败显示原因或回放上次成功数据（标 stale），不把未知当充足；缺数字不补 0。
+- 无暂存层 / 后台扫描 / 退避调度（重启后第一轮轮询重新拉取）；无自定义连接、联动、ingest、Go 面板。
+- DeepSeek 双源自动判断：`deepseekAccount` 服务就绪（`credential-stored`）→ 本机账号余额；否则回落 `DEEPSEEK_API_KEY`。账号返回 null（登录失效）如实报 auth，不静默换源。
+- MiMo 官方 API 按 Key 类型分端点：订阅 Key → `token-plan-cn.xiaomimimo.com/v1/platform/token_plan`（套餐余量窗口），按量 Key → `api.xiaomimimo.com/v1/platform/balance`（余额）。先试套餐端点、认证失败自动回落；字段形状依据社区实测（magpie#8464 / cc-switch#2488），实测字段变更时按 `object` 形状修正 `lib/providers/balances.js`。

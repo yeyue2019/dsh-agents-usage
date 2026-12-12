@@ -1,0 +1,156 @@
+// tests/test-normalizers.mjs —— 归一化纯函数回归（零依赖，直接 import）。
+// 覆盖：Kimi 两代形态、Z.ai 窗口+余额+退订、MiniMax 状态机、DeepSeek 余额、MiMo 官方 API 两形态、
+// windowRow 防御（百分比缺失即失败）、连坐与排序。
+import { createWindowApi, cascadeRateLimited, windowKindFromSeconds } from "../lib/providers/shared.js";
+import { normalizeKimi, normalizeZai, normalizeMinimax } from "../lib/providers/subscriptions.js";
+import { normalizeDeepseekBalance, normalizeDeepseekAccountBalance, normalizeMimoTokenPlan, normalizeMimoBalance } from "../lib/providers/balances.js";
+import { makeAssert } from "./helpers.mjs";
+
+const assert = makeAssert();
+
+// failure 工厂：抛带 code 的普通 Error（与 RemoteError 同形的测试替身）。
+const failure = (code, message, retryable = false) => {
+	const e = new Error(message);
+	e.code = code;
+	e.details = { retryable, retainPrevious: retryable };
+	return e;
+};
+const api = createWindowApi({ failure });
+
+// ── windowRow 防御 ──────────────────────────────────────────────────────────
+assert.expectFailure(() => api.windowRow("5h", undefined), "subusage/response", "windowRow 百分比缺失即抛错");
+assert.expectFailure(() => api.windowRow("5h", "42"), "subusage/response", "windowRow 字符串百分比拒绝");
+const capped = api.windowRow("5h", 150);
+assert.equal(capped.percent, 150, "windowRow raw>=100 原样记录");
+assert.equal(capped.status, "rate-limited", "windowRow raw>=100 status=rate-limited");
+assert.equal(api.windowRow("5h", 47.44).percent, 47.4, "windowRow 两位小数截断");
+assert.equal(windowKindFromSeconds(5 * 3600), "5h", "windowKindFromSeconds 5h");
+assert.equal(windowKindFromSeconds(8 * 86400 + 1), "month", "windowKindFromSeconds 8 天以上归 month 档");
+
+// ── 连坐与排序 ──────────────────────────────────────────────────────────────
+const cascaded = cascadeRateLimited([
+	api.windowRow("month", 100),
+	api.windowRow("5h", 10)
+]);
+assert.equal(cascaded[0].kind, "5h", "排序：短周期在上");
+assert.equal(cascaded[0].status, "rate-limited", "月窗用尽连坐短窗");
+assert.equal(cascaded[0].percent, 10, "连坐不改写读数（剩余 10% 保留）");
+assert.equal(cascaded[0].cascade, true, "连坐标记");
+assert.equal(cascaded[0].detail?.blockedBy?.includes("month"), true, "连坐来源 blockedBy");
+assert.equal(cascaded[1].kind, "month", "根因窗口保持自身状态");
+
+// ── Kimi：新版比例池 ────────────────────────────────────────────────────────
+const kimiNew = normalizeKimi({
+	usages: {
+		limit_5h: { used_ratio: 0.4744, reset_time: "2026-12-12T22:27:46Z" },
+		limit_month_total: { used_ratio: 0.196 }
+	}
+}, api);
+assert.equal(kimiNew.windows.length, 2, "Kimi 新版两窗");
+assert.equal(kimiNew.windows[0].kind, "5h", "Kimi 5h 窗");
+assert.equal(kimiNew.windows[0].percent, 47.4, "Kimi used_ratio ×100");
+assert.equal(typeof kimiNew.windows[0].resetsAt, "string", "Kimi reset_time 转 ISO");
+assert.equal(kimiNew.windows[1].kind, "month", "Kimi 月窗");
+
+// ── Kimi：旧版绝对值 ────────────────────────────────────────────────────────
+const kimiOld = normalizeKimi({
+	limits: [{ window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" }, detail: { limit: 300, remaining: 150, resetTime: "2026-12-12T20:00:00Z" } }],
+	usage: { limit: 1000, remaining: 250 }
+}, api);
+assert.equal(kimiOld.windows.length, 2, "Kimi 旧版两窗");
+assert.equal(kimiOld.windows[0].percent, 50, "Kimi 旧版 (limit-remaining)/limit×100");
+assert.equal(kimiOld.windows[1].kind, "week", "Kimi 旧版顶层 usage = 周窗");
+
+assert.expectFailure(() => normalizeKimi({}, api), "subusage/response", "Kimi 无可读窗口即失败");
+
+// ── Z.ai：套餐窗口 + 余额 ───────────────────────────────────────────────────
+const zai = normalizeZai({
+	data: {
+		level: "lite",
+		limits: [
+			{ type: "CREDIT_LIMIT", unit: 3, percentage: 61, currentValue: 1.2, usage: 2, nextResetTime: 1765560183000 },
+			{ type: "CREDIT_LIMIT", unit: 6, percentage: 55, currentValue: 5.5, usage: 10, nextResetTime: 1765881600000 }
+		]
+	}
+}, api, { balanceBody: { data: { availableBalance: "12.50", frozenBalance: "0" } } });
+assert.equal(zai.windows.length, 2, "Z.ai 两窗");
+assert.equal(zai.windows[0].kind, "5h", "Z.ai unit3 = 5h");
+assert.equal(zai.windows[1].kind, "week", "Z.ai unit6 = week");
+assert.equal(zai.extras.some(e => e.kind === "plan" && e.value === "lite"), true, "Z.ai 套餐徽标");
+assert.equal(zai.extras.some(e => e.kind === "balance" && e.value === "12.50 CNY"), true, "Z.ai 余额行固定 CNY");
+
+// ── Z.ai：退订常态（无窗口有余额 → 按量计费）────────────────────────────────
+const zaiUnsub = normalizeZai({ data: { level: "lite", limits: [] } }, api, { balanceBody: { data: { availableBalance: 3.2 } } });
+assert.equal(zaiUnsub.windows.length, 0, "Z.ai 退订无窗口");
+assert.equal(zaiUnsub.extras.some(e => e.kind === "note" && e.value.includes("按量计费")), true, "Z.ai 退订补按量计费说明");
+assert.expectFailure(() => normalizeZai({ data: { limits: [] } }, api), "subusage/response", "Z.ai 无窗口无余额即失败");
+
+// ── MiniMax：正常池 + 用尽 + 无上限 ─────────────────────────────────────────
+const minimax = normalizeMinimax({
+	base_resp: { status_code: 0 },
+	model_remains: [{
+		model_name: "general",
+		current_interval_status: 1, current_interval_total_count: 2000, current_interval_usage_count: 1200, current_interval_remaining_percent: 40, current_interval_end_time: 1765560183000,
+		current_weekly_status: 2, current_weekly_total_count: 10000, current_weekly_usage_count: 10000, current_weekly_end_time: 1765881600000
+	}]
+}, api);
+assert.equal(minimax.windows.length, 2, "MiniMax 两窗");
+assert.equal(minimax.windows[1].status, "rate-limited", "MiniMax status2 = 用尽");
+assert.equal(minimax.windows[1].percent, 100, "MiniMax 用尽已用 100%");
+assert.equal(minimax.windows[0].detail?.remaining, 800, "MiniMax remaining_percent 与计数方向核对（剩余口径）");
+
+const minimaxUnlimited = normalizeMinimax({
+	base_resp: { status_code: 0 },
+	model_remains: [{ model_name: "general", current_interval_status: 3, current_weekly_status: 3 }]
+}, api);
+assert.equal(minimaxUnlimited.windows.length, 0, "MiniMax 无上限不画虚假 0%");
+assert.equal(minimaxUnlimited.extras[0]?.value, "unlimited", "MiniMax 无上限说明行");
+
+assert.expectFailure(() => normalizeMinimax({ base_resp: { status_code: 1004 }, model_remains: [] }, api), "subusage/auth", "MiniMax 认证失败分类");
+assert.expectFailure(() => normalizeMinimax({ base_resp: { status_code: 0 }, model_remains: [] }, api), "subusage/response", "MiniMax 无 unambiguous 池即失败");
+
+// ── DeepSeek 余额（金额统一两位小数）─────────────────────────────────────────
+const deepseek = normalizeDeepseekBalance({ is_available: true, balance_infos: [{ currency: "CNY", total_balance: "42.5" }] }, api);
+assert.equal(deepseek.extras[0].value, "42.50 CNY", "DeepSeek 余额行（两位小数）");
+assert.expectFailure(() => normalizeDeepseekBalance({ balance_infos: [] }, api), "subusage/response", "DeepSeek is_available 缺席判形状错误");
+const deepseekLow = normalizeDeepseekBalance({ is_available: false, balance_infos: [{ currency: "CNY", total_balance: "0.00" }] }, api);
+assert.equal(deepseekLow.extras.some(e => e.kind === "plan"), true, "DeepSeek 余额不足是行动项徽标");
+
+// ── DeepSeek 账号（本机 deepseekAccount 服务返回形状）────────────────────────
+const dsAccount = normalizeDeepseekAccountBalance({ status: "ready", value: [{ currency: "USD", balance: "1.00" }, { currency: "CNY", balance: "42.50" }] }, api);
+assert.equal(dsAccount.extras[0].value, "42.50 CNY", "DeepSeek 账号余额优先 CNY 钱包");
+assert.expectFailure(() => normalizeDeepseekAccountBalance({ status: "ready", value: [] }, api), "subusage/response", "DeepSeek 账号无有效钱包即失败");
+assert.expectFailure(() => normalizeDeepseekAccountBalance({ status: "pending" }, api), "subusage/response", "DeepSeek 账号非 ready 形状即失败");
+
+// ── MiMo：Token Plan 套餐端点（订阅 Key）────────────────────────────────────
+const mimoPlan = normalizeMimoTokenPlan({
+	object: "token_plan", plan_code: "pro",
+	period: { start_at: "2026-12-01 00:00:00", end_at: "2026-12-29 23:59:59" },
+	quota: { total_credits: 10000, used_credits: 2000, remaining_credits: 8000 }
+}, api);
+assert.equal(mimoPlan.windows.length, 1, "MiMo 套餐单窗");
+assert.equal(mimoPlan.windows[0].kind, "sub", "MiMo 套餐窗口 = sub 档");
+assert.equal(mimoPlan.windows[0].percent, 20, "MiMo 已用 20%");
+assert.equal(mimoPlan.windows[0].resetsAt, "2026-12-29T23:59:59.000Z", "MiMo period UTC 转 ISO");
+assert.equal(mimoPlan.windows[0].detail?.remaining, 8000, "MiMo 剩余 detail");
+assert.equal(mimoPlan.extras[0]?.value, "pro", "MiMo 套餐徽标");
+
+// used 缺席时由 remaining 换算
+const mimoPlanAlt = normalizeMimoTokenPlan({
+	object: "token_plan", quota: { total_credits: 5000, remaining_credits: 1250 }
+}, api);
+assert.equal(mimoPlanAlt.windows[0].percent, 75, "MiMo used 缺席由 remaining 换算已用");
+
+assert.expectFailure(() => normalizeMimoTokenPlan({ object: "balance" }, api), "subusage/response", "MiMo 套餐端点收到余额形状即失败");
+
+// ── MiMo：按量余额端点（PAYG Key 回落）──────────────────────────────────────
+const mimoBal = normalizeMimoBalance({
+	object: "balance", is_available: true,
+	balance_infos: [{ currency: "CNY", cash_balance: "100.50", gift_balance: "20.00", frozen_balance: "0.00", credit_available: "380.00", total_available: "500.50" }]
+}, api);
+assert.equal(mimoBal.extras[0].value, "500.50 CNY", "MiMo 余额 = 官方合计 total_available");
+const mimoBalLow = normalizeMimoBalance({ object: "balance", is_available: false, balance_infos: [{ currency: "CNY", total_available: "0.00" }] }, api);
+assert.equal(mimoBalLow.extras.some(e => e.kind === "plan"), true, "MiMo 余额不足是行动项徽标");
+assert.expectFailure(() => normalizeMimoBalance({ object: "token_plan" }, api), "subusage/response", "MiMo 余额端点收到套餐形状即失败");
+
+assert.summary();
