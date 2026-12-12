@@ -258,10 +258,15 @@ let clock = 1_000_000;
 	// 桥上游报错（body.ok=false）：可重试失败 → stale 回放。
 	const upstreamError = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: { ...ROUTE_BODY, ok: false, error: "登录已过期" } }]));
 	assert.equal(upstreamError.entries.find(e => e.providerId === "doubao")?.freshness, "stale", "桥上游报错 stale 回放");
-	// 缺 sources 行：回放缓存（freshness stale，因时钟推进）。
+	// 缺 sources 行（限频窗口内跳过代取）：原样回放上次的成功读数——没有失败就不标 stale，
+	// updatedAt 仍是上次成功读取的时间（时钟推进超过 TTL 也一样）。
+	const lastGood = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }]));
 	clock += 61000;
 	const noSource = await svc.refresh({ providerIds: ["doubao"], force: false });
 	assert.equal(noSource.entries[0]?.state, "ok", "无 sources 行回放缓存");
+	assert.equal(noSource.entries[0]?.freshness, "fresh", "限频跳过不是读取失败，不标 stale");
+	assert.equal(noSource.entries[0]?.updatedAt, lastGood.entries[0]?.updatedAt, "回放的 updatedAt 保持上次成功读取时间");
+	assert.equal(noSource.entries[0]?.error, undefined, "回放不带失败原因");
 	// 非法 sources 行：wire 校验拒绝。
 	let threw = null;
 	try { await svc.refresh({ providerIds: ["doubao"], force: false, sources: [{ providerId: "kimi-coding", ok: true, status: 200, body: {} }] }); } catch (e) { threw = e; }

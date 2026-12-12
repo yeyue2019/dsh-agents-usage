@@ -15,9 +15,9 @@
 | `xiaomi-token-plan-cn` | Xiaomi MIMO Token Plan（官方 API，按 Key 类型自动选端点） | `XIAOMI_TOKEN_PLAN_CN_API_KEY`（即路由 apiKeyEnv） | 订阅 Key → 套餐余量窗口；按量 Key → 余额 |
 | `doubao` | 豆包（桥接联动，需安装 dsh-connect-doubao-plus 桥接插件） | 无需凭据（桥自有登录态） | 月度窗口 + 激励额度 + 可用余额（页面代取） |
 | `workbuddy` | WorkBuddy（桥接联动，需安装 dsh-connect-workbuddy 桥接插件） | 无需凭据（桥自有登录态） | 总积分 + 月度积分包窗口（页面代取，region=cn） |
-| `trae` | Trae 账号池（桥接联动，需安装 dsh-connect-trae-models 桥接插件） | 无需凭据（桥读桌面端登录态） | 当前服务账号可用积分 + 积分包（页面代取，限频 5 分钟） |
+| `trae` | Trae 账号池（桥接联动，需安装 dsh-connect-trae-models 桥接插件） | 无需凭据（桥读桌面端登录态） | 当前服务账号可用积分 + 积分包（页面代取，只读国内池 region=cn，限频 5 分钟） |
 
-**页面代取机制**：豆包/WorkBuddy/Trae 的额度路由挂在兄弟插件的同源 `/plugins/*` 路由上（浏览器 cookie 才能访问，宿主进程 403），由 Client 页面 fetch 响应体后随 `refresh` 的 `sources` 交回宿主归一化。桥未安装时探测式缺席（404 → 默认查询不显示，点名查询给安装指引）。Trae 池状态路由会逐账号探测上游，客户端对它限频 5 分钟（轮询间隔内宿主回放缓存，强制刷新不受限）。
+**页面代取机制**：豆包/WorkBuddy/Trae 的额度路由挂在兄弟插件的同源 `/plugins/*` 路由上（浏览器 cookie 才能访问，宿主进程 403），由 Client 页面 fetch 响应体后随 `refresh` 的 `sources` 交回宿主归一化。桥未安装时探测式缺席（404 → 默认查询不显示，点名查询给安装指引）。Trae 池状态路由会逐账号探测上游，客户端对它限频 5 分钟（限频窗口内宿主回放上次读数、不标 stale；强制刷新不受限；读取失败不占窗口，下一轮照常重试）。
 
 > WorkBuddy 旧版桥 `dsh-workbuddy-bridge` 不暴露余额（只有按会话消耗记账），已确认不可接入；本集成针对 `dsh-connect-workbuddy`（subusage 生态，npm 5.38.16+）。
 
