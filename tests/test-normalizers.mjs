@@ -169,7 +169,7 @@ assert.equal(doubao.windows[0].percent, 34, "豆包 usedPercent 即已用口径"
 assert.equal(doubao.windows[0].resetsAt, "2026-12-31T00:00:00.000Z", "豆包重置时间透传");
 assert.equal(doubao.windows[1].label, "激励额度", "豆包激励窗口带桥侧可读名");
 assert.equal(doubao.extras.some(e => e.kind === "plan" && e.value === "doubao-pro"), true, "豆包套餐徽标");
-assert.equal(doubao.extras.some(e => e.kind === "balance" && e.value === "6600"), true, "豆包可用余额行");
+assert.equal(doubao.extras.some(e => e.kind === "balance" && e.value === "6600.00"), true, "豆包可用余额行");
 
 const doubaoRemaining = normalizeDoubaoQuota({
 	ok: true, windows: { monthly: { remainingPercent: 40 }, incentive: [] }, available: null, error: null
@@ -188,14 +188,14 @@ assert.equal(wb.windows.length, 1, "WB 月度包 → 月度窗口");
 assert.equal(wb.windows[0].percent, 70, "WB 已用口径 (1 - 600/2000)");
 assert.equal(wb.windows[0].resetsAt, "2026-12-16T16:00:00.000Z", "WB cycleRefreshMs 转 ISO");
 assert.equal(wb.windows[0].label, "月度积分", "WB 包名透传");
-assert.equal(wb.extras.some(e => e.kind === "balance" && e.value === "5000"), true, "WB 总积分余额行");
+assert.equal(wb.extras.some(e => e.kind === "balance" && e.value === "5000.00"), true, "WB 总积分余额行");
 assert.equal(wb.extras.some(e => e.value.includes("1 个账号")), false, "WB 单账号不加池说明");
 
 const wbNumeric = normalizeWorkBuddyQuota({ status: "signed-in", accounts: [], credits: 1234 }, api);
-assert.equal(wbNumeric.extras[0].value, "1234", "WB 数字总余额直读");
+assert.equal(wbNumeric.extras[0].value, "1234.00", "WB 数字总余额直读（两位小数）");
 // 5.38.16 实测文档：账号行没有行内 credits，积分在顶层（liveFigures）——必须回退顶层。
 const wbTopCredits = normalizeWorkBuddyQuota({ status: "signed-in", accountId: "a1", accounts: [{ id: "a1" }], credits: { total: 8000, packages: [] } }, api);
-assert.equal(wbTopCredits.extras[0].value, "8000", "WB 账号行无 credits 时回退顶层 credits");
+assert.equal(wbTopCredits.extras[0].value, "8000.00", "WB 账号行无 credits 时回退顶层 credits");
 assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-in", creditsError: "upstream 500" }, api), "subusage/http", "WB creditsError 按可重试失败（不是没积分）");
 assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-out" }, api), "subusage/auth", "WB 未登录按 auth（不回落）");
 
@@ -211,7 +211,7 @@ assert.equal(trae.windows.length, 1, "Trae 积分包 → 窗口");
 assert.equal(trae.windows[0].label, "10积分包", "Trae 包名 displayDesc 透传");
 assert.equal(trae.windows[0].percent, 40, "Trae 包已用 4/10");
 assert.equal(trae.windows[0].resetsAt, undefined, "Trae 包到期不作重置时间");
-assert.equal(trae.extras.some(e => e.kind === "balance" && e.value === "1500"), true, "Trae 显示当前服务账号余额（1500）");
+assert.equal(trae.extras.some(e => e.kind === "balance" && e.value === "1500.00"), true, "Trae 显示当前服务账号余额（1500）");
 assert.equal(trae.extras.some(e => e.value.includes("2 个账号")), true, "Trae 多账号池说明");
 assert.equal(trae.extras.some(e => e.value.includes("最近到期")), true, "Trae 最近到期说明");
 assert.expectFailure(() => normalizeTraePoolStatus({ ok: false }, api), "subusage/response", "Trae 池状态 ok=false 即失败");
