@@ -31,5 +31,13 @@ for (const [route, target] of Object.entries(client.ROUTE_PROVIDER_ALIAS)) {
 for (const [route, target] of Object.entries(host.ROUTE_ALIASES)) {
 	assert.equal(client.ROUTE_PROVIDER_ALIAS[route], target, `路由别名双端同映射：${route} → ${target}`);
 }
+// 页面代取路由双端同步：Client CLIENT_FETCH_ROUTES 的路径必须与 Host clientFetch provider 一致，
+// 路径漂移会让页面 fetch 到别家的路由（404 → 静默缺席，极难排查）。
+const clientRoutes = client.CLIENT_FETCH_ROUTES ?? {};
+const hostFetchIds = host.IDS.filter(id => host.PROVIDERS[id].clientFetch === true);
+assert.deepEqual(Object.keys(clientRoutes).sort(), [...hostFetchIds].sort(), "页面代取 provider 集合一致");
+for (const id of hostFetchIds) {
+	assert.equal(clientRoutes[id], host.PROVIDERS[id].route, `页面代取路由路径一致：${id}`);
+}
 
 assert.summary();

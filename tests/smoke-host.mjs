@@ -7,7 +7,7 @@ const mod = await loadHostModule();
 assert.equal(typeof mod.default?.apply, "function", "default export.apply 是函数");
 assert.equal(mod.default?.name, "dsh-agents-usage", "插件名");
 assert.equal(Array.isArray(mod.default?.inject) && mod.default.inject.includes("llm"), true, "inject 声明 llm");
-assert.equal(Array.isArray(mod.IDS) && mod.IDS.length === 5, true, "provider 表 5 家");
+assert.equal(Array.isArray(mod.IDS) && mod.IDS.length === 6, true, "provider 表 6 家（5 直连 + 豆包联动）");
 assert.equal(typeof mod.wireJson, "function", "导出 wireJson");
 assert.equal(typeof mod.AgentsUsageService, "function", "导出 AgentsUsageService");
 assert.equal(typeof mod.parseSettings, "function", "导出 parseSettings");

@@ -234,4 +234,41 @@ let clock = 1_000_000;
 	assert.equal(err5xx.entries[0].errorCode, "subusage/http", "非认证失败不回落");
 }
 
+// ── 8. 豆包桥联动：页面代取 sources → 归一化；404 缺席；失败 stale ───────────
+{
+	const ROUTE_BODY = { ok: true, plan: "doubao-pro", exhausted: false, windows: { monthly: { usedPercent: 34, resetsAt: "2026-12-31T00:00:00.000Z", usedAmount: 3400, totalAmount: 10000 }, incentive: [{ usedPercent: 10, label: "激励额度", usedAmount: 100, totalAmount: 1000 }] }, available: 6600, error: null };
+	const source = rows => ({ providerIds: ["doubao"], force: false, sources: rows });
+	const svc = new mod.AgentsUsageService(makeCtx(), { io: makeIo(), fetch: makeFetch(new Map()), now: () => clock });
+	const ok = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }]));
+	const entry = ok.entries.find(e => e.providerId === "doubao");
+	assert.equal(entry?.state, "ok", "豆包 sources → 归一化成功");
+	assert.equal(entry.windows.length, 2, "豆包 月度+激励窗口");
+	assert.equal(entry.keySource, "bridge", "豆包 keySource = bridge");
+	// 桥未装（页面 fetch 404）：默认查询静默缺席；点名查询给安装指引。
+	const notFound = await svc.refresh({ providerIds: [], force: false, sources: [{ providerId: "doubao", ok: false, status: 404, body: null }] });
+	assert.equal(notFound.entries.some(e => e.providerId === "doubao"), false, "404 默认查询静默缺席");
+	const named = await svc.refresh({ providerIds: ["doubao"], force: false, sources: [{ providerId: "doubao", ok: false, status: 404, body: null }] });
+	assert.equal(named.entries[0]?.errorCode, "subusage/bridge-missing", "404 点名给安装指引");
+	// 页面代取失败（非 404）：上次成功数据 stale 回放。
+	const failed = await svc.refresh(source([{ providerId: "doubao", ok: false, status: 500, body: null }]));
+	const staleEntry = failed.entries.find(e => e.providerId === "doubao");
+	assert.equal(staleEntry?.state, "ok", "代取失败回放旧数据 state=ok");
+	assert.equal(staleEntry?.freshness, "stale", "标 stale");
+	// 桥上游报错（body.ok=false）：可重试失败 → stale 回放。
+	const upstreamError = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: { ...ROUTE_BODY, ok: false, error: "登录已过期" } }]));
+	assert.equal(upstreamError.entries.find(e => e.providerId === "doubao")?.freshness, "stale", "桥上游报错 stale 回放");
+	// 缺 sources 行：回放缓存（freshness stale，因时钟推进）。
+	clock += 61000;
+	const noSource = await svc.refresh({ providerIds: ["doubao"], force: false });
+	assert.equal(noSource.entries[0]?.state, "ok", "无 sources 行回放缓存");
+	// 非法 sources 行：wire 校验拒绝。
+	let threw = null;
+	try { await svc.refresh({ providerIds: ["doubao"], force: false, sources: [{ providerId: "kimi-coding", ok: true, status: 200, body: {} }] }); } catch (e) { threw = e; }
+	assert.equal(threw !== null, true, "非代取型 provider 的 sources 行被拒绝");
+	// 开关关闭：即使带了 sources 也静默缺席。
+	await svc.save({ visibility: { providers: { "doubao": false } } });
+	const off = await svc.refresh({ providerIds: [], force: false, sources: [{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }] });
+	assert.equal(off.entries.some(e => e.providerId === "doubao"), false, "开关关闭优先于 sources");
+}
+
 assert.summary();

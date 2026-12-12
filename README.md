@@ -13,6 +13,11 @@
 | `minimax-cn` | MiniMax M Plan | `MINIMAX_CN_API_KEY` | 5h / 周窗口 |
 | `deepseek` | DeepSeek（双源自动：本机账号已登录 → 账号余额；否则回落 API Key） | `DEEPSEEK_API_KEY`（仅 API 路径需要） | 账户余额 |
 | `xiaomi-token-plan-cn` | Xiaomi MIMO Token Plan（官方 API，按 Key 类型自动选端点） | `XIAOMI_TOKEN_PLAN_CN_API_KEY`（即路由 apiKeyEnv） | 订阅 Key → 套餐余量窗口；按量 Key → 余额 |
+| `doubao` | 豆包（桥接联动，需安装 [dsh-connect-doubao-plus](https://github.com/) 桥接插件） | 无需凭据（桥自有登录态） | 月度窗口 + 激励额度 + 可用余额（页面代取） |
+
+**页面代取机制**：豆包的额度路由挂在兄弟插件的同源 `/plugins/*` 路由上（浏览器 cookie 才能访问，宿主进程 403），由 Client 页面 fetch 响应体后随 `refresh` 的 `sources` 交回宿主归一化。桥未安装时探测式缺席（404 → 默认查询不显示，点名查询给安装指引）。
+
+> WorkBuddy：`dsh-workbuddy-bridge` 只暴露登录态、模型计费倍率和**按会话的消息积分消耗**（`/plugins/dsh-workbuddy-bridge/credit?sessionId=…`），不暴露账号积分余额——无法作为订阅额度展示。余额在 WorkBuddy 应用侧；若改用 dsh-subusage 生态的 `dsh-connect-workbuddy` 插件（暴露 usage 路由），本插件的页面代取机制可直接加一条路由接入。
 
 **凭据不手动输入、不落盘**：解析顺序为 DSH 凭据服务（provider 配置保存的 Key）→ 启动环境变量。插件配置文件只存显示开关（`~/.dsh/dsh-agents-usage.json`），无任何秘密。
 

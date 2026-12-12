@@ -4,6 +4,7 @@
 import { createWindowApi, cascadeRateLimited, windowKindFromSeconds } from "../lib/providers/shared.js";
 import { normalizeKimi, normalizeZai, normalizeMinimax } from "../lib/providers/subscriptions.js";
 import { normalizeDeepseekBalance, normalizeDeepseekAccountBalance, normalizeMimoTokenPlan, normalizeMimoBalance } from "../lib/providers/balances.js";
+import { normalizeDoubaoQuota } from "../lib/providers/linked.js";
 import { makeAssert } from "./helpers.mjs";
 
 const assert = makeAssert();
@@ -152,5 +153,29 @@ assert.equal(mimoBal.extras[0].value, "500.50 CNY", "MiMo 余额 = 官方合计 
 const mimoBalLow = normalizeMimoBalance({ object: "balance", is_available: false, balance_infos: [{ currency: "CNY", total_available: "0.00" }] }, api);
 assert.equal(mimoBalLow.extras.some(e => e.kind === "plan"), true, "MiMo 余额不足是行动项徽标");
 assert.expectFailure(() => normalizeMimoBalance({ object: "token_plan" }, api), "subusage/response", "MiMo 余额端点收到套餐形状即失败");
+
+// ── 豆包桥（dsh-connect-doubao-plus 的 doubaoQuotaView 形状）─────────────────
+const doubao = normalizeDoubaoQuota({
+	ok: true, plan: "doubao-pro", exhausted: false,
+	windows: {
+		monthly: { usedPercent: 34, remainingPercent: 66, resetsAt: "2026-12-31T00:00:00.000Z", label: null, usedAmount: 3400, totalAmount: 10000 },
+		incentive: [{ usedPercent: 10, remainingPercent: 90, resetsAt: null, label: "激励额度", usedAmount: 100, totalAmount: 1000 }]
+	},
+	available: 6600, fetchedAt: "2026-12-12T13:00:00.000Z", error: null
+}, api);
+assert.equal(doubao.windows.length, 2, "豆包 月度+激励两窗");
+assert.equal(doubao.windows[0].kind, "month", "豆包月度窗口");
+assert.equal(doubao.windows[0].percent, 34, "豆包 usedPercent 即已用口径");
+assert.equal(doubao.windows[0].resetsAt, "2026-12-31T00:00:00.000Z", "豆包重置时间透传");
+assert.equal(doubao.windows[1].label, "激励额度", "豆包激励窗口带桥侧可读名");
+assert.equal(doubao.extras.some(e => e.kind === "plan" && e.value === "doubao-pro"), true, "豆包套餐徽标");
+assert.equal(doubao.extras.some(e => e.kind === "balance" && e.value === "6600"), true, "豆包可用余额行");
+
+const doubaoRemaining = normalizeDoubaoQuota({
+	ok: true, windows: { monthly: { remainingPercent: 40 }, incentive: [] }, available: null, error: null
+}, api);
+assert.equal(doubaoRemaining.windows[0].percent, 60, "豆包 usedPercent 缺席由 remainingPercent 换算已用");
+assert.expectFailure(() => normalizeDoubaoQuota({ ok: false, error: "登录已过期" }, api), "subusage/http", "豆包桥报错按可重试失败");
+assert.expectFailure(() => normalizeDoubaoQuota({ ok: true, windows: {}, available: null, error: null }, api), "subusage/response", "豆包无可读窗口与余额即失败");
 
 assert.summary();
