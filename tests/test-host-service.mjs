@@ -284,14 +284,24 @@ let clock = 1_000_000;
 	const signedOut = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-out" } }] });
 	assert.equal(signedOut.entries[0]?.errorCode, "subusage/auth", "WB 未登录 → auth 错误");
 	assert.equal(signedOut.entries[0]?.error.includes("登录"), true, "WB 未登录文案指向登录");
-	// WB 登录后：余额行正常。
-	const wbOk = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1", credits: { total: 5000, packages: [] } }] } }] });
+	// WB 登录后：月度积分包窗口正常（不带余额行）。
+	const wbOk = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1" }], credits: { total: 5000, packages: [{ packageName: "个人月度", monthly: true, size: 500, remain: 500 }] } } }] });
 	assert.equal(wbOk.entries[0]?.state, "ok", "WB 登录 → 读取成功");
-	assert.equal(wbOk.entries[0]?.extras.some(e => e.value === "5000.00"), true, "WB 余额行");
-	// Trae 池：sources 正常归一化。
-	const traeOk = await svc.refresh({ providerIds: ["trae"], force: false, sources: [{ providerId: "trae", ok: true, status: 200, body: { ok: true, region: "cn", activeAccountId: "t-2", accounts: [{ id: "t-2", disabled: false, credits: { total: 2000, available: 1500, packs: [] } }] } }] });
+	assert.equal(wbOk.entries[0]?.windows[0]?.label, "个人月度", "WB 月度包窗口");
+	assert.equal(wbOk.entries[0]?.windows[0]?.percent, 0, "WB 已用 0 / 500");
+	assert.equal(wbOk.entries[0]?.extras.some(e => e.kind === "balance"), false, "WB 不带余额行");
+	// WB 没有月度包（只有总积分）：余额不再是读数 → 归一化失败如实报出。
+	const wbNoPack = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1" }], credits: { total: 980, packages: [] } } }] });
+	assert.equal(wbNoPack.entries[0]?.state, "error", "WB 没有月度包 → 没有读数");
+	assert.equal(wbNoPack.entries[0]?.errorCode, "subusage/response", "WB 没有月度包按响应形状失败（不可重试）");
+	// Trae 池：sources 正常归一化——账号积分窗口恒画（真机形状：积分包不带 creditsLimit）。
+	const traeOk = await svc.refresh({ providerIds: ["trae"], force: false, sources: [{ providerId: "trae", ok: true, status: 200, body: { ok: true, region: "cn", activeAccountId: "t-2", accounts: [{ id: "t-2", disabled: false, credits: { total: 600, consumed: 0, available: 600, packs: [], nearestExpiryMs: 1767139200000 } }] } }] });
 	assert.equal(traeOk.entries[0]?.state, "ok", "Trae sources → 归一化成功");
-	assert.equal(traeOk.entries[0]?.extras.some(e => e.value === "1500.00"), true, "Trae 当前服务账号余额");
+	assert.equal(traeOk.entries[0]?.windows[0]?.label, "账号积分", "Trae 账号积分窗口");
+	assert.equal(traeOk.entries[0]?.windows[0]?.percent, 0, "Trae 已用 0 / 600");
+	assert.deepEqual(traeOk.entries[0]?.windows[0]?.detail, { used: 0, limit: 600, unit: "credits" }, "Trae 账号积分明细（过 wire 保留）");
+	assert.equal(traeOk.entries[0]?.extras.some(e => e.kind === "balance"), false, "Trae 不带余额行");
+	assert.equal(traeOk.entries[0]?.extras.some(e => e.value === "最近到期：2025-12-31"), true, "Trae 最近到期说明保留");
 }
 
 assert.summary();

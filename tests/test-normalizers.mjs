@@ -169,14 +169,15 @@ assert.equal(doubao.windows[0].percent, 34, "豆包 usedPercent 即已用口径"
 assert.equal(doubao.windows[0].resetsAt, "2026-12-31T00:00:00.000Z", "豆包重置时间透传");
 assert.equal(doubao.windows[1].label, "激励额度", "豆包激励窗口带桥侧可读名");
 assert.equal(doubao.extras.some(e => e.kind === "plan" && e.value === "doubao-pro"), true, "豆包套餐徽标");
-assert.equal(doubao.extras.some(e => e.kind === "balance" && e.value === "6600.00"), true, "豆包可用余额行");
+assert.equal(doubao.extras.some(e => e.kind === "balance"), false, "豆包不带余额行（只显示窗口）");
+assert.equal(doubao.windows.map(w => w.kind).join(","), "month,period", "豆包窗口过排序出口（月度在上、激励在下）");
 
 const doubaoRemaining = normalizeDoubaoQuota({
 	ok: true, windows: { monthly: { remainingPercent: 40 }, incentive: [] }, available: null, error: null
 }, api);
 assert.equal(doubaoRemaining.windows[0].percent, 60, "豆包 usedPercent 缺席由 remainingPercent 换算已用");
 assert.expectFailure(() => normalizeDoubaoQuota({ ok: false, error: "登录已过期" }, api), "subusage/http", "豆包桥报错按可重试失败");
-assert.expectFailure(() => normalizeDoubaoQuota({ ok: true, windows: {}, available: null, error: null }, api), "subusage/response", "豆包无可读窗口与余额即失败");
+assert.expectFailure(() => normalizeDoubaoQuota({ ok: true, windows: {}, available: 999, error: null }, api), "subusage/response", "豆包无可读窗口即失败（available 余额不再算读数）");
 
 // ── WorkBuddy 桥（dsh-connect-workbuddy usage 文档形状）──────────────────────
 const wb = normalizeWorkBuddyQuota({
@@ -188,14 +189,20 @@ assert.equal(wb.windows.length, 1, "WB 月度包 → 月度窗口");
 assert.equal(wb.windows[0].percent, 70, "WB 已用口径 (1 - 600/2000)");
 assert.equal(wb.windows[0].resetsAt, "2026-12-16T16:00:00.000Z", "WB cycleRefreshMs 转 ISO");
 assert.equal(wb.windows[0].label, "月度积分", "WB 包名透传");
-assert.equal(wb.extras.some(e => e.kind === "balance" && e.value === "5000.00"), true, "WB 总积分余额行");
+assert.equal(wb.extras.some(e => e.kind === "balance"), false, "WB 不带余额行（只显示月度积分包窗口）");
 assert.equal(wb.extras.some(e => e.value.includes("1 个账号")), false, "WB 单账号不加池说明");
+// 剩余多于包大小（赠额叠加）：已用按 0，不因负百分比把整张卡片判成无效读数。
+const wbOver = normalizeWorkBuddyQuota({ status: "signed-in", credits: { total: 600, packages: [{ packageName: "月度积分", monthly: true, size: 500, remain: 600 }] } }, api);
+assert.equal(wbOver.windows[0].percent, 0, "WB 剩余 > 包大小时已用按 0");
+assert.equal(wbOver.windows[0].detail.used, 0, "WB 已用不为负");
 
-const wbNumeric = normalizeWorkBuddyQuota({ status: "signed-in", accounts: [], credits: 1234 }, api);
-assert.equal(wbNumeric.extras[0].value, "1234.00", "WB 数字总余额直读（两位小数）");
 // 5.38.16 实测文档：账号行没有行内 credits，积分在顶层（liveFigures）——必须回退顶层。
-const wbTopCredits = normalizeWorkBuddyQuota({ status: "signed-in", accountId: "a1", accounts: [{ id: "a1" }], credits: { total: 8000, packages: [] } }, api);
-assert.equal(wbTopCredits.extras[0].value, "8000.00", "WB 账号行无 credits 时回退顶层 credits");
+const wbTopCredits = normalizeWorkBuddyQuota({ status: "signed-in", accountId: "a1", accounts: [{ id: "a1" }], credits: { total: 8000, packages: [{ packageName: "个人月度", monthly: true, size: 8000, remain: 2000 }] } }, api);
+assert.equal(wbTopCredits.windows[0]?.label, "个人月度", "WB 账号行无 credits 时回退顶层 credits");
+assert.equal(wbTopCredits.windows[0]?.percent, 75, "WB 已用 (8000-2000)/8000");
+// 只有裸数字/总积分、没有月度包：余额不再是读数 → 失败。
+assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-in", accounts: [], credits: 1234 }, api), "subusage/response", "WB 只有裸数字余额、没有月度包即失败");
+assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-in", credits: { total: 980, packages: [{ packageName: "活动包", monthly: false, size: 1000, remain: 980 }] } }, api), "subusage/response", "WB 非月度包不产出窗口");
 assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-in", creditsError: "upstream 500" }, api), "subusage/http", "WB creditsError 按可重试失败（不是没积分）");
 assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-out" }, api), "subusage/auth", "WB 未登录按 auth（不回落）");
 
@@ -207,13 +214,24 @@ const trae = normalizeTraePoolStatus({
 		{ id: "t-2", label: "账号B", disabled: false, credits: { total: 2000, consumed: 500, available: 1500, packs: [{ displayDesc: "10积分包", endTimeMs: 1767225600000, creditsLimit: 10, consumed: 4 }], nearestExpiryMs: 1767225600000 } }
 	]
 }, api);
-assert.equal(trae.windows.length, 1, "Trae 积分包 → 窗口");
-assert.equal(trae.windows[0].label, "10积分包", "Trae 包名 displayDesc 透传");
-assert.equal(trae.windows[0].percent, 40, "Trae 包已用 4/10");
-assert.equal(trae.windows[0].resetsAt, undefined, "Trae 包到期不作重置时间");
-assert.equal(trae.extras.some(e => e.kind === "balance" && e.value === "1500.00"), true, "Trae 显示当前服务账号余额（1500）");
+assert.equal(trae.windows.length, 2, "Trae 账号积分窗口 + 积分包窗口");
+assert.equal(trae.windows[0].label, "账号积分", "Trae 账号级窗口恒在最上");
+assert.equal(trae.windows[0].percent, 25, "Trae 账号积分已用 500/2000（当前服务账号 t-2）");
+assert.deepEqual(trae.windows[0].detail, { used: 500, limit: 2000, unit: "credits" }, "Trae 账号积分明细");
+assert.equal(trae.windows[0].resetsAt, undefined, "Trae 账号积分不重置");
+assert.equal(trae.windows[1].label, "10积分包", "Trae 包名 displayDesc 透传");
+assert.equal(trae.windows[1].percent, 40, "Trae 包已用 4/10");
+assert.equal(trae.windows[1].resetsAt, undefined, "Trae 包到期不作重置时间");
+assert.equal(trae.extras.some(e => e.kind === "balance"), false, "Trae 不带余额行");
 assert.equal(trae.extras.some(e => e.value.includes("2 个账号")), true, "Trae 多账号池说明");
 assert.equal(trae.extras.some(e => e.value.includes("最近到期")), true, "Trae 最近到期说明");
+// 真机形状（2026-12-13）：积分包不带 creditsLimit，只有 total/consumed——账号级窗口是唯一的进度条。
+const traePlain = normalizeTraePoolStatus({ ok: true, region: "cn", activeAccountId: "t-1", accounts: [{ id: "t-1", credits: { total: 600, consumed: 0, available: 600, packs: [{ displayDesc: "新手礼包", endTimeMs: 1767139200000 }], nearestExpiryMs: 1767139200000 } }] }, api);
+assert.equal(traePlain.windows.length, 1, "Trae 无上限积分包 → 只有账号积分窗口");
+assert.equal(traePlain.windows[0].percent, 0, "Trae 未使用 → 已用 0%");
+assert.equal(traePlain.windows[0].status, "ok", "Trae 0% 已用状态正常");
+assert.deepEqual(traePlain.windows[0].detail, { used: 0, limit: 600, unit: "credits" }, "Trae 账号积分明细 0 / 600");
+assert.expectFailure(() => normalizeTraePoolStatus({ ok: true, accounts: [{ id: "t-1", credits: { total: 0, consumed: 0, available: 0, packs: [] } }] }, api), "subusage/response", "Trae 总额为 0 无读数即失败（不编造百分比）");
 assert.expectFailure(() => normalizeTraePoolStatus({ ok: false }, api), "subusage/response", "Trae 池状态 ok=false 即失败");
 
 assert.summary();
