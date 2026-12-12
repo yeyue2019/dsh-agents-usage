@@ -1,0 +1,169 @@
+// tests/test-client-connect.mjs —— 「服务商接入」栏目（客户端分块 client.connect.js）回归。
+// 覆盖：分块注册形状（id 与入口一致、带 chunk 字段）、入口注册了两个设置菜单、
+// 懒加载包装的首帧与加载后、tab 切换、Trae 页签的真实数据（登录态 / 签到 / 模型表 / 保存）、
+// 未接入服务商的占位、key 唯一。
+import { loadClientModules, createRenderHarness, makeAssert } from "./helpers.mjs";
+
+const assert = makeAssert();
+const view = createRenderHarness();
+globalThis.document = { addEventListener() {}, removeEventListener() {} };
+globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => { throw new Error("not json"); } });
+// 离线渲染会真实执行 effect（activate 会起 60s 轮询定时器）——打桩成 no-op，免得进程挂着不退。
+globalThis.setInterval = () => 0;
+globalThis.clearInterval = () => {};
+
+const modules = await loadClientModules(view.react);
+const exportsObj = modules.exports();
+
+// ── 分块注册形状 ─────────────────────────────────────────────────────────────
+const chunkSpec = modules.chunk("client.connect.js");
+assert.equal(chunkSpec?.id, modules.entry.id, "分块注册 id 与入口 id 一致（宿主按 id 归属分块）");
+assert.equal(chunkSpec?.chunk, "client.connect.js", "分块注册带 chunk 字段且等于文件名");
+assert.equal(typeof chunkSpec?.factory, "function", "分块注册带 factory");
+const chunk = await modules.require.async("./client.connect.js");
+assert.equal(typeof chunk.ConnectSection, "function", "require.async 能取回分块并物化出 ConnectSection");
+assert.equal(await modules.require.async("./client.connect.js"), chunk, "分块物化结果被记忆（同一份 exports）");
+let missingRejected = false;
+try { await modules.require.async("./client.nope.js"); } catch { missingRejected = true; }
+assert.equal(missingRejected, true, "未注册的分块 require.async 报错而不是静默返回空");
+
+// ── 装配：两个设置菜单 + 药丸 ───────────────────────────────────────────────
+const AT = "2026-12-13T01:01:45.000Z";
+const entry = (providerId, label, rest) => ({ providerId, label, state: "ok", coverage: "complete", freshness: "fresh", keySource: "bridge", lastSuccessAt: AT, updatedAt: AT, ...rest });
+let entries = [];
+const result = () => ({ updatedAt: AT, settings: { revision: 1, visibility: { providers: {} } }, configured: {}, entries });
+const service = {
+	read: async () => ({ ok: true, value: result() }),
+	refresh: async () => ({ ok: true, value: result() }),
+	save: async () => ({ ok: true, value: result() }),
+	connectRead: async () => ({ ok: true, value: { provider: "trae" } }),
+	connectAction: async () => ({ ok: true, value: { provider: "trae" } })
+};
+const slots = new Map();
+const slotsApi = { inject(name, fn) { fn(); }, register(spec, Component) { slots.set(`${spec.name}:${spec.id}`, { spec, Component }); } };
+exportsObj.apply({
+	effect() {},
+	locale: { register() {}, bind: () => () => undefined, getLocale: () => ({ active: "zh" }) },
+	remote: { $mount: () => Promise.resolve() },
+	get: () => service,
+	slots: slotsApi,
+	inject(deps, fn) { fn({ slots: slotsApi, modelDirectories: { directoryFor: () => ({ store: { subscribe: () => () => {}, getSnapshot: () => ({ status: "ready", current: {} }) } }) } }); }
+});
+assert.equal(slots.get("settings.section:agents-usage")?.spec.label(), "订阅用量", "菜单一：订阅用量仍在");
+assert.equal(slots.get("settings.section:agents-connect")?.spec.label(), "服务商接入", "菜单二：服务商接入已注册");
+assert.equal(typeof slots.get("settings.section.icon:agents-connect")?.Component, "function", "菜单二的图标已同步注册（id 等于 section id）");
+assert.equal(slots.get("conversation.input.right:agents-usage-pill")?.spec.id, "agents-usage-pill", "输入区药丸仍注册在原槽位");
+
+// ── 懒加载包装：首帧为空，分块取回后渲染栏目 ─────────────────────────────────
+const section = slots.get("settings.section:agents-connect");
+// connect 用测试桩：真实封装走 RPC（上面已冒烟），渲染断言要可控的连接器状态。
+const props = { ...section.spec.inject(), connect: null };
+assert.equal(typeof props.kit?.windowRowView, "function", "入口把视图套件（窗口行口径）以 kit 传给分块");
+assert.equal(typeof section.spec.inject().connect?.read, "function", "入口把连接器 RPC 的薄封装传给分块");
+assert.equal(typeof section.spec.inject().connect?.action, "function", "入口把连接器动作封装传给分块");
+await props.usageStore.readSettings();
+const first = view.render(view.h(section.Component, props));
+assert.equal(first, null, "分块未加载时栏目首帧渲染为空");
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+await settle(); await settle();
+const tree = view.render(view.h(section.Component, props));
+const text = view.textOf(tree);
+for (const needle of ["WorkBuddy", "Trae", "豆包", "登录", "积分和签到", "模型配置"]) assert.equal(text.includes(needle), true, `栏目渲染：「${needle}」`);
+assert.equal(text.includes("订阅用量"), false, "菜单二不重复菜单一的标题");
+const tabs = view.findAll(tree, node => node.props.role === "tab");
+assert.equal(tabs.map(node => node.key).join(","), "workbuddy,trae,doubao", "三个 tab 按固定顺序");
+assert.equal(tabs.filter(node => node.props["aria-selected"] === true).length, 1, "有且只有一个 tab 选中");
+
+// ── 未接入的服务商（WorkBuddy 默认页签）：三块如实占位 ───────────────────────
+assert.equal(text.includes("直接接入完成后，这里提供登录与登出"), true, "登录块占位：等待直接接入");
+assert.equal(text.includes("签到功能随直接接入一起提供") || text.includes("等待直接接入"), true, "积分/签到块占位");
+assert.equal(view.findAll(tree, node => node.type === "button" && node.props.disabled === true && view.textOf(node) === "同步模型").length, 1, "未接入时同步模型按钮禁用");
+const checkinPending = view.findAll(tree, node => node.type === "button" && view.textOf(node) === "签到");
+assert.equal(checkinPending.length === 0, true, "未接入的服务商不渲染签到按钮（占位文案在积分块里）");
+
+// ── Trae 页签：连接器真实数据 ───────────────────────────────────────────────
+// 渲染桩在渲染体内同步执行 effect：点击/数据变化后要「渲染触发 → 等待 → 再渲染断言」。
+const renderSettled = async () => {
+	view.render(view.h(section.Component, props));
+	await settle(); await settle();
+	return view.render(view.h(section.Component, props));
+};
+let connectState = {
+	provider: "trae",
+	login: { state: "signed-in", accountName: "演示账号", source: "desktop", edition: "cn", expiresAt: "2027-01-02T00:00:00.000Z", expired: false },
+	checkin: { checkedIn: false, credits: 150, enabled: true, didCheckedIn: false },
+	catalog: [
+		{ id: "glm-5.2", name: "GLM-5.2", rate: "x0.79", contextWindow: 200000, efforts: ["low", "high"] },
+		{ id: "kimi-k3", name: "Kimi-K3", contextWindow: 256000 }
+	],
+	enabledModelIds: ["glm-5.2"],
+	syncedAt: "2026-12-13T00:00:00.000Z",
+	updatedAt: AT
+};
+const actions = [];
+const connectApi = {
+	read: async provider => {
+		if (provider !== "trae") throw new Error(`提供商 ${provider} 尚未直接接入`);
+		return connectState;
+	},
+	action: async (provider, action, payload) => { actions.push({ provider, action, payload }); return { provider, action, ok: true }; }
+};
+props.connect = connectApi;
+const initialTree = view.render(view.h(section.Component, props));
+const traeTab = view.findAll(initialTree, node => node.props.role === "tab" && node.key === "trae")[0];
+traeTab.props.onClick();
+const traeTree = await renderSettled();
+const traeText = view.textOf(traeTree);
+assert.equal(traeText.includes("已登录 · 演示账号（桌面端登录）"), true, "登录块：已登录 + 账号名 + 来源");
+assert.equal(traeText.includes("签到 +150"), true, "签到按钮带当日奖励额度");
+assert.equal(traeText.includes("重新检测"), true, "登录块有重新检测按钮");
+assert.equal(traeText.includes("GLM-5.2"), true, "模型表有同步来的模型");
+assert.equal(traeText.includes("x0.79"), true, "模型表显示倍率");
+assert.equal(traeText.includes("200K"), true, "模型表显示上下文（K 口径）");
+assert.equal(traeText.includes("—"), true, "未声明的字段显示 —（不编造）");
+const headers = view.findAll(traeTree, node => node.props.role === "columnheader").map(node => node.children);
+for (const needle of ["启用", "模型", "倍率", "上下文", "最大输出", "思考档位"]) assert.equal(headers.includes(needle), true, `模型表表头：「${needle}」`);
+const checkboxes = view.findAll(traeTree, node => node.type === "input" && node.props.type === "checkbox");
+assert.equal(checkboxes.length, 2, "每个同步模型一行勾选框");
+assert.equal(checkboxes.filter(node => node.props.checked === true).length, 1, "已保存的启用集合反映在勾选上");
+view.keysUnique(traeTree, assert, "接入栏目（Trae）");
+
+// ── 勾选 → 保存：把启用集合交给 save-models ─────────────────────────────────
+const kimiBox = checkboxes.find(node => node.props["aria-label"] === "Kimi-K3 启用");
+kimiBox.props.onChange();
+const savedTree = view.render(view.h(section.Component, props));
+const saveButton = view.findAll(savedTree, node => node.type === "button" && view.textOf(node) === "保存")[0];
+assert.equal(saveButton !== undefined, true, "勾选改动后出现保存按钮");
+saveButton.props.onClick();
+await settle(); await settle();
+assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"] } }, "保存把完整勾选集合交给 save-models");
+
+// ── 签到动作 ────────────────────────────────────────────────────────────────
+const checkinButton = view.findAll(savedTree, node => node.type === "button" && node.props["aria-label"] === "Trae 签到")[0];
+checkinButton.props.onClick();
+await settle(); await settle();
+assert.deepEqual(actions.at(-1), { provider: "trae", action: "checkin" }, "签到按钮触发 checkin 动作");
+
+// ── 已签到：按钮禁用并显示已领取 ────────────────────────────────────────────
+connectState = { ...connectState, checkin: { checkedIn: true, credits: 150, enabled: true, didCheckedIn: true } };
+const settledTree = await renderSettled();
+assert.equal(view.textOf(settledTree).includes("已领取"), true, "已签到显示已领取（禁用态由数据决定）");
+
+// ── Trae 未登录：如实指引 ───────────────────────────────────────────────────
+connectState = { provider: "trae", login: { state: "signed-out" }, checkin: null, enabledModelIds: [] };
+const signedOutTree = await renderSettled();
+const signedOutText = view.textOf(signedOutTree);
+assert.equal(signedOutText.includes("未检测到本机 Trae CN 登录"), true, "未登录显示可行动指引");
+assert.equal(signedOutText.includes("尚未同步模型"), true, "未登录时模型块显示尚未同步");
+
+// ── 切回 WorkBuddy：占位恢复，不残留 Trae 数据 ──────────────────────────────
+const beforeSwitch = view.render(view.h(section.Component, props));
+const wbTab = view.findAll(beforeSwitch, node => node.props.role === "tab" && node.key === "workbuddy")[0];
+wbTab.props.onClick();
+const wbTree = await renderSettled();
+const wbText = view.textOf(wbTree);
+assert.equal(wbText.includes("等待直接接入"), true, "切回 WorkBuddy 显示占位");
+assert.equal(wbText.includes("演示账号"), false, "不残留 Trae 的账号名");
+view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
+
+assert.summary();

@@ -1,6 +1,6 @@
 # dsh-agents-usage
 
-**订阅用量显示** —— DSH（DeepSeek Harness）插件：在对话输入区模型选择器旁显示当前模型商的订阅额度或余额，点开看窗口明细、重置时间与余额；设置页是状态卡片列表。
+**订阅用量显示** —— DSH（DeepSeek Harness）插件：在对话输入区模型选择器旁显示当前模型商的订阅额度或余额，点开看窗口明细、重置时间与余额；设置里有两个菜单——「订阅用量」是状态卡片列表，「服务商接入」按服务商集中管理登录、积分与签到、模型配置。
 
 设计参考 [dsh-subusage](https://github.com/KouzakiUmi/dsh-subusage) 的架构（窗口归一化、连坐口径、wire lossless、retainPrevious 失败语义），按「最小骨架」裁剪：只做 API Key → 服务商列表 → 剩余额度一条主线。
 
@@ -36,21 +36,24 @@ dsh plugin --profile web add ./dsh-agents-usage-0.1.0.tgz
 1. **确认凭据**：对应提供商的环境变量（或 DSH 提供商配置里保存的 Key）存在。
 2. **回到对话**：选择该提供商的模型，输入区出现用量药丸；点开看明细。
 3. **设置页**：系统设置 → 订阅用量。每家一张状态卡：开关、读取状态、窗口余量、余额、刷新按钮。没有 Key 的行会提示该设置哪个环境变量。
+4. **服务商接入**（改造中）：系统设置 → 服务商接入。顶部 tab 切换 WorkBuddy / Trae / 豆包，每个 tab 自上而下三块：登录、积分和签到、模型配置。**Trae 已直接接入**（读本机 Trae CN 桌面端登录态，不依赖桥接插件）：登录态、积分、手动签到、模型目录同步都在这个页签里完成；同步来的模型仍可在会话的模型选择器里选用（本阶段不改对话路由，Trae 桥继续提供模型调用）。WorkBuddy / 豆包两页签仍是占位（如实显示「等待直接接入」），积分块显示桥接插件提供的额度。
 
 ## 开发
 
 ```console
-npm test    # 隔离回归：桩网络、隔离文件系统、双端契约比对
+npm test    # 全量语法检查 + 隔离回归：桩网络、隔离文件系统、双端契约比对
 ```
 
-- 零 npm 依赖：测试用桩替换 `@deepseek-ai/*` 核心包 import，每文件独立进程。
-- 模块地图与设计约定见 [AGENTS.md](AGENTS.md)。
+- 纯 JS、零 npm 依赖、无构建步骤：仓库里只有 `.js`，安装即用。
+- 测试用桩替换 `@deepseek-ai/*` 核心包 import，每文件独立进程；客户端界面离线渲染成纯树断言。
+- 模块地图与设计约定见 [AGENTS.md](AGENTS.md)：Host 按功能拆文件（一个功能一个文件），客户端较重的界面放分块 `client.<name>.js`。
 - 双端同步表（provider 表 / RPC descriptors / 路由别名）由 `tests/test-contract.mjs` 逐键比对，改一处必须同步另一端。
+- 服务商直接接入的上游是 TypeScript，同步时用 `npm run sync-upstream -- <上游目录> <输出目录>` 逐文件机械转成 JS（只在同步时用）。
 
 ## 当前边界（有意为之）
 
-- 只显示用量，不注册模型路由；数字仅供参考，不是计费依据。
+- 只显示用量，不注册模型路由（服务商直接接入改造进行中，模型路由会随连接器逐家接入，方向与约束见 [AGENTS.md](AGENTS.md)）；数字仅供参考，不是计费依据。
 - 读取失败显示原因或回放上次成功数据（标 stale），不把未知当充足；缺数字不补 0。
 - 无暂存层 / 后台扫描 / 退避调度（重启后第一轮轮询重新拉取）；无自定义连接、联动、ingest、Go 面板。
 - DeepSeek 双源自动判断：`deepseekAccount` 服务就绪（`credential-stored`）→ 本机账号余额；否则回落 `DEEPSEEK_API_KEY`。账号返回 null（登录失效）如实报 auth，不静默换源。
-- MiMo 官方 API 按 Key 类型分端点：订阅 Key → `token-plan-cn.xiaomimimo.com/v1/platform/token_plan`（套餐余量窗口），按量 Key → `api.xiaomimimo.com/v1/platform/balance`（余额）。先试套餐端点、认证失败自动回落；字段形状依据社区实测（magpie#8464 / cc-switch#2488），实测字段变更时按 `object` 形状修正 `lib/providers/balances.js`。
+- MiMo 官方 API 按 Key 类型分端点：订阅 Key → `token-plan-cn.xiaomimimo.com/v1/platform/token_plan`（套餐余量窗口），按量 Key → `api.xiaomimimo.com/v1/platform/balance`（余额）。先试套餐端点、认证失败自动回落；字段形状依据社区实测（magpie#8464 / cc-switch#2488），实测字段变更时按 `object` 形状修正 `lib/usage/normalize/balances.js`。

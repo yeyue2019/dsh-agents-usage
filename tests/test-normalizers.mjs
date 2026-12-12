@@ -1,10 +1,10 @@
 // tests/test-normalizers.mjs —— 归一化纯函数回归（零依赖，直接 import）。
 // 覆盖：Kimi 两代形态、Z.ai 窗口+余额+退订、MiniMax 状态机、DeepSeek 余额、MiMo 官方 API 两形态、
 // windowRow 防御（百分比缺失即失败）、连坐与排序。
-import { createWindowApi, cascadeRateLimited, windowKindFromSeconds } from "../lib/providers/shared.js";
-import { normalizeKimi, normalizeZai, normalizeMinimax } from "../lib/providers/subscriptions.js";
-import { normalizeDeepseekBalance, normalizeDeepseekAccountBalance, normalizeMimoTokenPlan, normalizeMimoBalance } from "../lib/providers/balances.js";
-import { normalizeDoubaoQuota, normalizeWorkBuddyQuota, normalizeTraePoolStatus } from "../lib/providers/linked.js";
+import { createWindowApi, cascadeRateLimited, windowKindFromSeconds } from "../lib/usage/normalize/shared.js";
+import { normalizeKimi, normalizeZai, normalizeMinimax } from "../lib/usage/normalize/subscriptions.js";
+import { normalizeDeepseekBalance, normalizeDeepseekAccountBalance, normalizeMimoTokenPlan, normalizeMimoBalance } from "../lib/usage/normalize/balances.js";
+import { normalizeDoubaoQuota, normalizeWorkBuddyQuota, normalizeTraePoolStatus } from "../lib/usage/normalize/linked.js";
 import { makeAssert } from "./helpers.mjs";
 
 const assert = makeAssert();

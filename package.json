@@ -30,8 +30,9 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "test": "node tests/run-all.mjs",
-    "check": "node tests/run-all.mjs"
+    "test": "node tools/check-syntax.mjs && node tests/run-all.mjs",
+    "check": "npm test",
+    "sync-upstream": "node tools/sync-upstream.mjs"
   },
   "repository": {
     "type": "git",

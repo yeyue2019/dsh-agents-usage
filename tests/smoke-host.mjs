@@ -14,7 +14,7 @@ assert.equal(typeof mod.parseSettings, "function", "导出 parseSettings");
 assert.equal(typeof mod.CONFIG_PATH === "string" && mod.CONFIG_PATH.includes("dsh-agents-usage.json"), true, "CONFIG_PATH 指向插件设置文件");
 
 const methods = mod.agentsUsageRemote?.descriptors?.map(d => d.method) ?? [];
-assert.equal(methods.join(","), "read,refresh,save", "RPC 方法表 read/refresh/save");
+assert.equal(methods.join(","), "read,refresh,save,connectRead,connectAction", "RPC 方法表 read/refresh/save + connectRead/connectAction");
 for (const d of mod.agentsUsageRemote.descriptors) {
 	assert.equal(d.service, "agentsUsage", `descriptor ${d.method} service 名`);
 	assert.equal(typeof d.result?.schema?.parse, "function", `descriptor ${d.method} result codec`);

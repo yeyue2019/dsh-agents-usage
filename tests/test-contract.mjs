@@ -42,8 +42,8 @@ for (const id of hostFetchIds) {
 // 代取限频按路径（不含查询串）匹配：查表键若与带 ?region= 的整串对不上会落空、限频静默失效，
 // Trae 池状态路由（逐账号探测上游）就会每轮轮询都打一遍。
 assert.equal(typeof client.routeMinInterval, "function", "client 导出 routeMinInterval");
-assert.equal(client.routeMinInterval(clientRoutes.trae), 300000, "Trae 池状态路由限频 5 分钟");
-for (const id of hostFetchIds.filter(id => id !== "trae")) {
+assert.equal(client.routeMinInterval("/plugins/whatever/status"), 0, "未登记的路径不限频");
+for (const id of hostFetchIds) {
 	assert.equal(client.routeMinInterval(clientRoutes[id]), 0, `非探测型代取路由不限频：${id}`);
 }
 

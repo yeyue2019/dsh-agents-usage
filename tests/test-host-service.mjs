@@ -151,8 +151,12 @@ let clock = 1_000_000;
 	const fetcher = makeFetch(new Map([[KIMI_URL, { body: KIMI_BODY }], ["https://api.kimi.com/coding/v1/me", { body: {} }], ["*", { body: { is_available: true, balance_infos: [{ currency: "CNY", total_balance: "1.00" }] } }]]));
 	const svc = new mod.AgentsUsageService(makeCtx({ env: { KIMI_CODING_API_KEY: "sk", DEEPSEEK_API_KEY: "sk-ds" } }), { io: makeIo(files), fetch: fetcher, now: () => clock });
 	const before = await svc.refresh({ providerIds: [], force: false });
-	// 全量轮询不代取联动（无 sources）→ 豆包/WB/Trae 探测式缺席，只剩 5 家直连。
-	assert.equal(before.entries.length, 5, "全量默认 5 家直连（联动无 sources 静默缺席）");
+	// 全量轮询不代取联动（无 sources）→ 豆包/WB 探测式缺席；Trae 走连接器（无登录 → 可行动错误条目），
+	// 5 家直连 + Trae 一条 = 6。
+	assert.equal(before.entries.length, 6, "全量默认 5 家直连 + Trae 连接器（联动无 sources 静默缺席）");
+	const traeEntry = before.entries.find(e => e.providerId === "trae");
+	assert.equal(traeEntry?.state, "error", "Trae 未登录（测试环境无桌面端文件）如实报错");
+	assert.equal(traeEntry?.errorCode, "subusage/no-key", "Trae 未登录归 no-key（不是桥未装）");
 	const revision = before.settings.revision;
 	assert.equal(typeof revision === "string" && revision.length > 0, true, "revision 令牌");
 	// 关掉 Kimi：全量查询不再出现，点名查询也缺席。
@@ -294,14 +298,12 @@ let clock = 1_000_000;
 	const wbNoPack = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1" }], credits: { total: 980, packages: [] } } }] });
 	assert.equal(wbNoPack.entries[0]?.state, "error", "WB 没有月度包 → 没有读数");
 	assert.equal(wbNoPack.entries[0]?.errorCode, "subusage/response", "WB 没有月度包按响应形状失败（不可重试）");
-	// Trae 池：sources 正常归一化——账号积分窗口恒画（真机形状：积分包不带 creditsLimit）。
-	const traeOk = await svc.refresh({ providerIds: ["trae"], force: false, sources: [{ providerId: "trae", ok: true, status: 200, body: { ok: true, region: "cn", activeAccountId: "t-2", accounts: [{ id: "t-2", disabled: false, credits: { total: 600, consumed: 0, available: 600, packs: [], nearestExpiryMs: 1767139200000 } }] } }] });
-	assert.equal(traeOk.entries[0]?.state, "ok", "Trae sources → 归一化成功");
-	assert.equal(traeOk.entries[0]?.windows[0]?.label, "账号积分", "Trae 账号积分窗口");
-	assert.equal(traeOk.entries[0]?.windows[0]?.percent, 0, "Trae 已用 0 / 600");
-	assert.deepEqual(traeOk.entries[0]?.windows[0]?.detail, { used: 0, limit: 600, unit: "credits" }, "Trae 账号积分明细（过 wire 保留）");
-	assert.equal(traeOk.entries[0]?.extras.some(e => e.kind === "balance"), false, "Trae 不带余额行");
-	assert.equal(traeOk.entries[0]?.extras.some(e => e.value === "最近到期：2025-12-31"), true, "Trae 最近到期说明保留");
+	// Trae 连接器直读：sources（页面代取形状）不再是它的输入——测试环境没有桌面端登录文件，
+	// 点名查询如实给 no-key（指引登录桌面端），归一化断言移到 tests/test-trae-connector.mjs。
+	const traeNamed = await svc.refresh({ providerIds: ["trae"], force: false });
+	assert.equal(traeNamed.entries[0]?.state, "error", "Trae 点名 → 连接器读取（无登录文件如实报错）");
+	assert.equal(traeNamed.entries[0]?.errorCode, "subusage/no-key", "Trae 点名错误归 no-key");
+	assert.equal(traeNamed.entries[0]?.error.includes("Trae CN"), true, "错误文案点名 Trae CN");
 }
 
 assert.summary();
