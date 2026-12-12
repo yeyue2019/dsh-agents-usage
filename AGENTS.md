@@ -12,7 +12,7 @@
 - **`ctx.effect(fn)` 的契约**：fn 在插件启动时立即执行，**返回值才是卸载回调**——注册清理必须写 `ctx.effect(() => () => dispose())`（双箭头）；写成单箭头会在启动瞬间自毁（2026-12-12 实际踩过：服务每条 RPC 回「服务已卸载」）。
 - **provider 模块化**：归一化纯函数在 `lib/providers/{shared,subscriptions,balances}.js`，只经 `createWindowApi({ failure })` 与宿主通信（windowRow / windowKindFromSeconds / cascadeRateLimited / numeric），不直引 DSH 核心包、不取数。`now`/`fetch`/`io` 全部可注入（Service 构造 options），测试零网络零落盘。
 - **新增一家 provider**：`PROVIDERS` 加一行（envName + usageUrl）→ `lib/providers/*` 写归一化纯函数 → `fetchProvider` 加一个分支 → Client `PROVIDER_META`/`PROVIDER_ORDER`（+ 必要的 `ROUTE_PROVIDER_ALIAS` 别名）→ `tests/test-contract.mjs` 双端比对自动把关 → 计数断言（smoke 的 "5 家"）与 README 表同步。
-- `lib/client.js` 是 Client 实现：不引 Node 模块，只 require 宿主注入的 `react`；装配经 `inject: ["slots", "locale", "remote"]` + `ctx.inject(["modelDirectories"])`。设置页只有显示开关与状态卡片（无凭据输入框）。**药丸外层是 block 容器右对齐**：多个插件注册同一槽时药丸一上一下堆叠（内联元素会被挤成一行两列）；槽容器是 flex 行布局时该写法宽度自动、不劣于 inline。
+- `lib/client.js` 是 Client 实现：不引 Node 模块，只 require 宿主注入的 `react`；装配经 `inject: ["slots", "locale", "remote"]` + `ctx.inject(["modelDirectories"])`。设置页只有显示开关与状态卡片（无凭据输入框）。**药丸外层是 block 容器右对齐**：多个插件注册同一槽时药丸一上一下堆叠（内联元素会被挤成一行两列）；槽容器是 flex 行布局时该写法宽度自动、不劣于 inline。**设置菜单栏图标**走独立槽 `settings.section.icon`：注册 id 必须等于 section id（`agents-usage`），内容是图标视觉本身（SVG + currentColor 跟随主题），id 不匹配永不渲染；壳在无注册时保留默认图形。弹层视觉（340px 实底 surface token / 灰卡片窗口行 / 30px 状态横幅 / 蓝底刷新钮 / 药丸 34px track+fill 余量条）对齐 dsh-subusage，改尺寸先抄它的实现。
 - **双端同步表**：Client `PROVIDER_META`/`PROVIDER_ORDER`/`ROUTE_PROVIDER_ALIAS` 与 Host `PROVIDERS`/`IDS` 同源，RPC descriptors 逐字段镜像——由 `tests/test-contract.mjs` 比对，改一处必须同步另一端并跑 `npm test`。
 - `lib/wire-json.js` 是 wire 边界唯一净化点：所有 RPC 返回过 `wireJson()`。字段缺席就不要写属性（条件展开），净化只是兜底不是借口。
 
