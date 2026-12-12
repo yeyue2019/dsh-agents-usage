@@ -151,7 +151,8 @@ let clock = 1_000_000;
 	const fetcher = makeFetch(new Map([[KIMI_URL, { body: KIMI_BODY }], ["https://api.kimi.com/coding/v1/me", { body: {} }], ["*", { body: { is_available: true, balance_infos: [{ currency: "CNY", total_balance: "1.00" }] } }]]));
 	const svc = new mod.AgentsUsageService(makeCtx({ env: { KIMI_CODING_API_KEY: "sk", DEEPSEEK_API_KEY: "sk-ds" } }), { io: makeIo(files), fetch: fetcher, now: () => clock });
 	const before = await svc.refresh({ providerIds: [], force: false });
-	assert.equal(before.entries.length, 5, "全量默认 5 家");
+	// 全量轮询不代取联动（无 sources）→ 豆包/WB/Trae 探测式缺席，只剩 5 家直连。
+	assert.equal(before.entries.length, 5, "全量默认 5 家直连（联动无 sources 静默缺席）");
 	const revision = before.settings.revision;
 	assert.equal(typeof revision === "string" && revision.length > 0, true, "revision 令牌");
 	// 关掉 Kimi：全量查询不再出现，点名查询也缺席。
@@ -269,6 +270,23 @@ let clock = 1_000_000;
 	await svc.save({ visibility: { providers: { "doubao": false } } });
 	const off = await svc.refresh({ providerIds: [], force: false, sources: [{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }] });
 	assert.equal(off.entries.some(e => e.providerId === "doubao"), false, "开关关闭优先于 sources");
+}
+
+// ── 9. WB / Trae 桥联动 ──────────────────────────────────────────────────────
+{
+	const svc = new mod.AgentsUsageService(makeCtx(), { io: makeIo(), fetch: makeFetch(new Map()), now: () => clock });
+	// WB 未登录（ok:true 但 status signed-out）：auth 错误不回落旧数据。
+	const signedOut = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-out" } }] });
+	assert.equal(signedOut.entries[0]?.errorCode, "subusage/auth", "WB 未登录 → auth 错误");
+	assert.equal(signedOut.entries[0]?.error.includes("登录"), true, "WB 未登录文案指向登录");
+	// WB 登录后：余额行正常。
+	const wbOk = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1", credits: { total: 5000, packages: [] } }] } }] });
+	assert.equal(wbOk.entries[0]?.state, "ok", "WB 登录 → 读取成功");
+	assert.equal(wbOk.entries[0]?.extras.some(e => e.value === "5000"), true, "WB 余额行");
+	// Trae 池：sources 正常归一化。
+	const traeOk = await svc.refresh({ providerIds: ["trae"], force: false, sources: [{ providerId: "trae", ok: true, status: 200, body: { ok: true, region: "cn", activeAccountId: "t-2", accounts: [{ id: "t-2", disabled: false, credits: { total: 2000, available: 1500, packs: [] } }] } }] });
+	assert.equal(traeOk.entries[0]?.state, "ok", "Trae sources → 归一化成功");
+	assert.equal(traeOk.entries[0]?.extras.some(e => e.value === "1500"), true, "Trae 当前服务账号余额");
 }
 
 assert.summary();

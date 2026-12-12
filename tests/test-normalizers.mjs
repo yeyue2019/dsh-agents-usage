@@ -4,7 +4,7 @@
 import { createWindowApi, cascadeRateLimited, windowKindFromSeconds } from "../lib/providers/shared.js";
 import { normalizeKimi, normalizeZai, normalizeMinimax } from "../lib/providers/subscriptions.js";
 import { normalizeDeepseekBalance, normalizeDeepseekAccountBalance, normalizeMimoTokenPlan, normalizeMimoBalance } from "../lib/providers/balances.js";
-import { normalizeDoubaoQuota } from "../lib/providers/linked.js";
+import { normalizeDoubaoQuota, normalizeWorkBuddyQuota, normalizeTraePoolStatus } from "../lib/providers/linked.js";
 import { makeAssert } from "./helpers.mjs";
 
 const assert = makeAssert();
@@ -177,5 +177,39 @@ const doubaoRemaining = normalizeDoubaoQuota({
 assert.equal(doubaoRemaining.windows[0].percent, 60, "豆包 usedPercent 缺席由 remainingPercent 换算已用");
 assert.expectFailure(() => normalizeDoubaoQuota({ ok: false, error: "登录已过期" }, api), "subusage/http", "豆包桥报错按可重试失败");
 assert.expectFailure(() => normalizeDoubaoQuota({ ok: true, windows: {}, available: null, error: null }, api), "subusage/response", "豆包无可读窗口与余额即失败");
+
+// ── WorkBuddy 桥（dsh-connect-workbuddy usage 文档形状）──────────────────────
+const wb = normalizeWorkBuddyQuota({
+	status: "signed-in", region: "cn", accountId: "acc-1", generatedAt: "2026-12-12T13:00:00.000Z",
+	accounts: [{ id: "acc-1", selected: true, credits: { total: 5000, packages: [{ packageName: "月度积分", monthly: true, size: 2000, remain: 600, cycleRefreshMs: 1797436800000 }] } }],
+	credits: { total: 5000, packages: [] }, expiringSoon: 0
+}, api);
+assert.equal(wb.windows.length, 1, "WB 月度包 → 月度窗口");
+assert.equal(wb.windows[0].percent, 70, "WB 已用口径 (1 - 600/2000)");
+assert.equal(wb.windows[0].resetsAt, "2026-12-16T16:00:00.000Z", "WB cycleRefreshMs 转 ISO");
+assert.equal(wb.windows[0].label, "月度积分", "WB 包名透传");
+assert.equal(wb.extras.some(e => e.kind === "balance" && e.value === "5000"), true, "WB 总积分余额行");
+assert.equal(wb.extras.some(e => e.value.includes("1 个账号")), false, "WB 单账号不加池说明");
+
+const wbNumeric = normalizeWorkBuddyQuota({ status: "signed-in", accounts: [], credits: 1234 }, api);
+assert.equal(wbNumeric.extras[0].value, "1234", "WB 数字总余额直读");
+assert.expectFailure(() => normalizeWorkBuddyQuota({ status: "signed-out" }, api), "subusage/auth", "WB 未登录按 auth（不回落）");
+
+// ── Trae 账号池桥（dsh-connect-trae-models pool status 形状）─────────────────
+const trae = normalizeTraePoolStatus({
+	ok: true, region: "cn", activeAccountId: "t-2",
+	accounts: [
+		{ id: "t-1", label: "账号A", disabled: false, credits: { total: 900, consumed: 100, available: 800, packs: [] } },
+		{ id: "t-2", label: "账号B", disabled: false, credits: { total: 2000, consumed: 500, available: 1500, packs: [{ displayDesc: "10积分包", endTimeMs: 1767225600000, creditsLimit: 10, consumed: 4 }], nearestExpiryMs: 1767225600000 } }
+	]
+}, api);
+assert.equal(trae.windows.length, 1, "Trae 积分包 → 窗口");
+assert.equal(trae.windows[0].label, "10积分包", "Trae 包名 displayDesc 透传");
+assert.equal(trae.windows[0].percent, 40, "Trae 包已用 4/10");
+assert.equal(trae.windows[0].resetsAt, undefined, "Trae 包到期不作重置时间");
+assert.equal(trae.extras.some(e => e.kind === "balance" && e.value === "1500"), true, "Trae 显示当前服务账号余额（1500）");
+assert.equal(trae.extras.some(e => e.value.includes("2 个账号")), true, "Trae 多账号池说明");
+assert.equal(trae.extras.some(e => e.value.includes("最近到期")), true, "Trae 最近到期说明");
+assert.expectFailure(() => normalizeTraePoolStatus({ ok: false }, api), "subusage/response", "Trae 池状态 ok=false 即失败");
 
 assert.summary();
