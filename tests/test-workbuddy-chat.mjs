@@ -84,6 +84,32 @@ let closed = false;
 try { await fetch(`${chat.baseUrl()}/v1/models`); } catch { closed = true; }
 assert.equal(closed, true, "close() 后回环服务关闭");
 
+// ── 启动即有模型：initialRows（设置里存下的目录行）不必等后台同步 ───────────────
+{
+	const seeded = await chatMod.createWorkBuddyChat({
+		client, store,
+		initialRows: [
+			{ id: "glm-5.3", name: "GLM-5.3", contextWindow: 200000, efforts: ["low", "high"], defaultEffort: "high", reasoningSupported: true },
+			{ id: "hy3", name: "Hy3", contextWindow: 128000 },
+			null,
+			{ id: "" }
+		],
+		enabledModelIds: ["glm-5.3"],
+		onCatalogChanged: () => { }
+	});
+	try {
+		// 测试镜像里的 PiAiAdapter 桩没有 listModels；适配器通告的模型就是它手里的展示行。
+		const ids = async () => seeded.adapter.rowsOf().map(row => row.id);
+		assert.deepEqual(await ids(), ["glm-5.3"], "启动即通告存下的目录行（按勾选过滤，脏行丢弃）");
+		seeded.applyModels([{ id: "hy4std", name: "Hy4", contextWindow: 128000, maxTokens: 4096 }]);
+		assert.deepEqual(await ids(), [], "同步后换成真实名册（勾选里没有的新模型不出现）");
+		seeded.setEnabledModelIds(undefined);
+		assert.deepEqual(await ids(), ["hy4std"], "勾选集合回到未配置 → 服务全部");
+	} finally {
+		await seeded.close();
+	}
+}
+
 // ── 探针判定（合成答案，不触网）──────────────────────────────────────────────
 const answer = (over = {}) => ({ ok: false, status: 200, retryAfter: null, ...over });
 const streamOf = text => new Response(text).body;

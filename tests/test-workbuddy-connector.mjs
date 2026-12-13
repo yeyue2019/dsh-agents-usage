@@ -157,12 +157,37 @@ const connector = connectorMod.createWorkBuddyConnector({ io: fs, now: clock, st
 const entry = await connector.usageEntry();
 assert.equal(entry.state, "ok", "用量条目 ok");
 assert.equal(entry.providerId, "workbuddy", "条目 providerId workbuddy");
-assert.equal(entry.windows.length, 1, "只有月度包画窗口（一次性礼包不画窗口）");
+assert.equal(entry.windows.length, 2, "月度包一根窗口 + 一次性礼包按包名聚合一根窗口");
 assert.equal(entry.windows[0].label, "个人月度", "窗口名取包名");
 assert.equal(entry.windows[0].percent, 20, "已用 20%（(500-400)/500）");
 assert.equal(entry.windows[0].detail.used, 100, "明细已用 100");
-assert.equal(entry.extras[0]?.value.includes("一次性礼包 1 个，共 30 credits"), true, "一次性礼包汇总成注记");
+assert.equal(entry.windows[1].label, "运营礼包", "礼包窗口名取包名");
+assert.equal(entry.windows[1].percent, 70, "礼包已用 70%（(100-30)/100）");
+assert.equal(entry.windows[1].detail.used, 70, "礼包明细已用 70");
+assert.equal(entry.windows[1].detail.limit, 100, "礼包明细上限 100");
+assert.equal("resetsAt" in entry.windows[1], false, "礼包到期不是重置：不写 resetsAt（不把到期说成重置）");
+assert.equal(entry.extras[0]?.kind, "note", "礼包剩余写成注记");
+assert.equal(entry.extras[0]?.value.includes("运营礼包：剩余 30 credits"), true, "注记写明礼包剩余");
 assert.equal(entry.extras[0]?.value.includes("最近到期"), true, "注记带最近到期日");
+assert.equal(entry.extras[1]?.kind, "balance", "总积分作为余额行");
+assert.equal(entry.extras[1]?.value, "1500 credits", "余额取上游 total");
+
+// 真实账号形状：10 个同名裂变包（剩 80.26 + 9×100）+ 月度 500 —— 980.26 必须看得见
+const real = connectorMod.normalizeWorkBuddyCredits({ total: 1480.26000066, packages: [
+	...Array.from({ length: 10 }, (_, i) => ({ packageName: "运营裂变包", remain: i === 0 ? 80.26000066 : 100, size: 100, monthly: false, expiresAtMs: AT + (i + 1) * 86400_000 })),
+	{ packageName: "个人体验版", remain: 500, size: 500, monthly: true, refreshAtMs: AT + 14 * 86400_000 }
+] });
+assert.equal(real.windows.length, 2, "10 个同名礼包聚合成一根窗口（不刷屏）");
+assert.equal(real.windows[1].label, "运营裂变包 ×10", "同名礼包窗口名带个数");
+assert.equal(real.windows[1].detail.limit, 1000, "礼包聚合上限 1000");
+assert.equal(real.windows[1].detail.used, 19.74, "礼包聚合已用 19.74");
+assert.equal(real.extras[0]?.value.includes("剩余 980.26 credits（10 个）"), true, "注记写明 980.26 剩余");
+assert.equal(real.extras[1]?.value, "1480.26 credits", "余额 = 上游 total（两位小数）");
+
+// 只有总积分、没有可画窗口：只给余额，不失败也不画 OK 窗口
+const balanceOnly = connectorMod.normalizeWorkBuddyCredits({ total: 12.5, packages: [] });
+assert.equal(balanceOnly.windows.length, 0, "无包时没有窗口");
+assert.deepEqual(balanceOnly.extras, [{ kind: "balance", value: "12.5 credits" }], "只有余额行");
 
 // 失败语义
 const failing = (error) => connectorMod.createWorkBuddyConnector({ io: fs, now: clock, store, client: { ...client, fetchCredits: async () => { throw error; } } });
@@ -177,10 +202,10 @@ let netError = null;
 try { await failing(new TypeError("fetch failed")).usageEntry(); } catch (e) { netError = e; }
 assert.equal(netError?.code, "subusage/network", "fetch 抛错 → network 可重试");
 
-// 没有月度包 → 如实失败
+// 没有任何可读积分（无窗口且无 total）→ 如实失败
 let noPack = null;
-try { connectorMod.normalizeWorkBuddyCredits({ total: 10, packages: [{ packageName: "礼包", remain: 10, size: 20, monthly: false }] }); } catch (e) { noPack = e; }
-assert.equal(noPack?.code, "subusage/response", "没有可读月度包即失败（不画 OK）");
+try { connectorMod.normalizeWorkBuddyCredits({ total: 0, packages: [{ packageName: "礼包", remain: 0, size: 20, monthly: false }] }); } catch (e) { noPack = e; }
+assert.equal(noPack?.code, "subusage/response", "没有可读积分即失败（不画 OK）");
 
 // connectState
 const state = await connector.connectState("workbuddy");

@@ -277,4 +277,52 @@ let clock = 1_000_000;
 	assert.equal(traeNamed.entries[0]?.error.includes("Trae CN"), true, "错误文案点名 Trae CN");
 }
 
+// ── 10. 对话路由注册状态（诊断）：落盘到 CHAT_STATUS_PATH，connectRead 带出，注册后核对 ─────
+{
+	const files = new Map();
+	let captured = null;
+	const ctx = { ...makeCtx(), inject: (deps, cb) => { captured = cb; } };
+	const svc = new mod.AgentsUsageService(ctx, { io: makeIo(files), fetch: makeFetch(new Map()), now: () => clock });
+	const readStatus = () => JSON.parse(files.get(mod.CHAT_STATUS_PATH));
+	let status = readStatus();
+	assert.equal(status.inject.state, "pending", "启动时 inject 回调未跑：pending");
+	assert.deepEqual(Object.keys(status.routes).sort(), ["connect-trae-models", "doubao", "workbuddy"], "三条路由各有状态");
+	assert.equal(status.routes.doubao.state, "pending", "路由初始 pending");
+	const pending = await svc.connectRead({ provider: "doubao" });
+	assert.equal(pending.chat?.state, "pending", "connectRead 带出路由状态（页面据此提示）");
+
+	// inject 回调跑了，但 llm.registerAdapter 不在：如实记失败，不假装注册了
+	captured({ llm: {} });
+	status = readStatus();
+	assert.equal(status.inject.state, "failed", "registerAdapter 不可用 → inject 记 failed");
+	assert.equal(status.inject.detail.includes("registerAdapter"), true, "失败原因写明 registerAdapter");
+
+	// 注册后核对：走运行时（listProviders / listModels / resolveModelInfo）
+	const runtime = (route, over = {}) => ({
+		llm: {
+			listProviders: () => [{ id: route }],
+			listModels: async r => [{ id: `${r}-m1` }, { id: `${r}-m2` }],
+			resolveModelInfo: async () => ({ id: "m1" }),
+			...over
+		}
+	});
+	await svc._verifyChat(runtime("doubao"), "doubao", {});
+	status = readStatus();
+	assert.equal(status.routes.doubao.state, "ready", "路由在 listProviders 且能报出模型 → ready");
+	assert.equal(status.routes.doubao.models, 2, "记录报出的模型数");
+	assert.equal(status.routes.doubao.resolved, "ok", "首个模型能解析");
+
+	await svc._verifyChat(runtime("workbuddy", { listProviders: () => [] }), "workbuddy", {});
+	assert.equal(readStatus().routes.workbuddy.state, "failed", "注册后 listProviders 里没有该路由 → failed");
+	assert.equal(readStatus().routes.workbuddy.detail.includes("listProviders"), true, "失败原因写明 listProviders");
+
+	await svc._verifyChat(runtime("connect-trae-models", { listModels: async () => { throw new TypeError("adapter.listModels is not a function"); } }), "connect-trae-models", {});
+	status = readStatus();
+	assert.equal(status.routes["connect-trae-models"].state, "failed", "运行时 listModels 抛错 → failed");
+	assert.equal(status.routes["connect-trae-models"].detail.includes("adapter.listModels is not a function"), true, "失败原因带原始报错");
+
+	const after = await svc.connectRead({ provider: "doubao" });
+	assert.equal(after.chat?.state, "ready", "connectRead 反映最新路由状态");
+}
+
 assert.summary();
