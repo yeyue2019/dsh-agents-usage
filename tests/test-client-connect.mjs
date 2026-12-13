@@ -62,33 +62,8 @@ assert.equal(typeof props.kit?.windowRowView, "function", "入口把视图套件
 assert.equal(typeof section.spec.inject().connect?.read, "function", "入口把连接器 RPC 的薄封装传给分块");
 assert.equal(typeof section.spec.inject().connect?.action, "function", "入口把连接器动作封装传给分块");
 await props.usageStore.readSettings();
-const first = view.render(view.h(section.Component, props));
-assert.equal(first, null, "分块未加载时栏目首帧渲染为空");
-const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-await settle(); await settle();
-const tree = view.render(view.h(section.Component, props));
-const text = view.textOf(tree);
-for (const needle of ["WorkBuddy", "TRAE CN", "豆包", "登录", "积分和签到", "模型配置"]) assert.equal(text.includes(needle), true, `栏目渲染：「${needle}」`);
-assert.equal(text.includes("订阅用量"), false, "菜单二不重复菜单一的标题");
-const tabs = view.findAll(tree, node => node.props.role === "tab");
-assert.equal(tabs.map(node => node.key).join(","), "workbuddy,trae,doubao", "三个 tab 按固定顺序");
-assert.equal(tabs.filter(node => node.props["aria-selected"] === true).length, 1, "有且只有一个 tab 选中");
-assert.equal(tabs.map(node => view.textOf(node)).join(","), "WorkBuddy,TRAE CN,豆包", "三个 tab 名称（TRAE CN 已更名）");
-
-// ── 未接入的服务商（WorkBuddy 默认页签）：三块如实占位 ───────────────────────
-assert.equal(text.includes("直接接入完成后，这里提供登录与登出"), true, "登录块占位：等待直接接入");
-assert.equal(text.includes("签到功能随直接接入一起提供") || text.includes("等待直接接入"), true, "积分/签到块占位");
-assert.equal(view.findAll(tree, node => node.type === "button" && node.props.disabled === true && view.textOf(node) === "同步模型").length, 1, "未接入时同步模型按钮禁用");
-const checkinPending = view.findAll(tree, node => node.type === "button" && view.textOf(node) === "签到");
-assert.equal(checkinPending.length === 0, true, "未接入的服务商不渲染签到按钮（占位文案在积分块里）");
-
-// ── Trae 页签：连接器真实数据 ───────────────────────────────────────────────
-// 渲染桩在渲染体内同步执行 effect：点击/数据变化后要「渲染触发 → 等待 → 再渲染断言」。
-const renderSettled = async () => {
-	view.render(view.h(section.Component, props));
-	await settle(); await settle();
-	return view.render(view.h(section.Component, props));
-};
+// 连接器桩（三个服务商都已接入）：WorkBuddy 默认未登录；OAuth 流程由 action 桩驱动。
+let wbLogin = { state: "signed-out" };
 let connectState = {
 	provider: "trae",
 	login: { state: "signed-in", accountName: "演示账号", source: "desktop", edition: "cn", expiresAt: "2027-01-02T00:00:00.000Z", expired: false },
@@ -104,6 +79,7 @@ let connectState = {
 const actions = [];
 const connectApi = {
 	read: async provider => {
+		if (provider === "workbuddy") return { provider: "workbuddy", login: wbLogin, checkin: null, catalog: null, enabledModelIds: [], chatReady: false, updatedAt: AT };
 		if (provider === "doubao") return { provider: "doubao", login: { state: "signed-in" }, checkin: null,
 			catalog: [{ id: "Doubao-Seed-2.1-Pro", name: "豆包 2.1 Pro", rate: "0.65x", contextWindow: 256000, efforts: ["low", "mid", "high"], reasoningSupported: true }],
 			enabledModelIds: [], chatReady: false, updatedAt: AT };
@@ -113,10 +89,57 @@ const connectApi = {
 	action: async (provider, action, payload) => {
 		actions.push({ provider, action, payload });
 		if (action === "test-models") return { provider, action, ok: true, results: [{ id: payload?.ids?.[0] ?? "glm-5.2", verdict: "available" }] };
+		if (action === "oauth-start") return { provider, action, ok: true, loginId: "wbo_test", verificationUri: "https://www.codebuddy.cn/login?state=test", expiresIn: 600 };
+		if (action === "oauth-poll") return { provider, action, ok: true, done: true };
 		return { provider, action, ok: true };
 	}
 };
 props.connect = connectApi;
+props.pollIntervalMs = 0;
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+// 渲染桩在渲染体内同步执行 effect：点击/数据变化后要「渲染触发 → 等待 → 再渲染断言」。
+const renderSettled = async () => {
+	view.render(view.h(section.Component, props));
+	await settle(); await settle();
+	return view.render(view.h(section.Component, props));
+};
+const first = view.render(view.h(section.Component, props));
+assert.equal(first, null, "分块未加载时栏目首帧渲染为空");
+// 分块首帧为空；等分块物化后再渲染一次（第二帧才带上异步读到的连接器状态）。
+await settle(); await settle();
+const tree = await renderSettled();
+const text = view.textOf(tree);
+for (const needle of ["WorkBuddy", "TRAE CN", "豆包", "登录", "积分和签到", "模型配置"]) assert.equal(text.includes(needle), true, `栏目渲染：「${needle}」`);
+assert.equal(text.includes("订阅用量"), false, "菜单二不重复菜单一的标题");
+const tabs = view.findAll(tree, node => node.props.role === "tab");
+assert.equal(tabs.map(node => node.key).join(","), "workbuddy,trae,doubao", "三个 tab 按固定顺序");
+assert.equal(tabs.filter(node => node.props["aria-selected"] === true).length, 1, "有且只有一个 tab 选中");
+assert.equal(tabs.map(node => view.textOf(node)).join(","), "WorkBuddy,TRAE CN,豆包", "三个 tab 名称（TRAE CN 已更名）");
+
+// ── WorkBuddy 页签（默认）：已接入——未登录指引 + OAuth 登录；测试按钮因第二步未做置灰 ──
+assert.equal(text.includes("未检测到 WorkBuddy 登录"), true, "WB 未登录显示可行动指引（桌面端或 OAuth）");
+assert.equal(text.includes("等待直接接入"), false, "WB 不再是占位");
+assert.equal(view.findAll(tree, node => node.type === "button" && view.textOf(node) === "OAuth 登录").length, 1, "WB 有 OAuth 登录按钮");
+assert.equal(view.findAll(tree, node => node.type === "button" && view.textOf(node) === "重新检测").length, 1, "WB 有重新检测按钮");
+const wbBatch0 = view.findAll(tree, node => node.type === "button" && node.props["aria-label"] === "测试")[0];
+assert.equal(wbBatch0?.props.disabled === true && wbBatch0.props.title.includes("WorkBuddy 对话路由尚未接入"), true, "WB 测试按钮置灰且用 WB 文案");
+assert.equal(view.findAll(tree, node => node.type === "button" && view.textOf(node) === "同步模型")[0]?.props.disabled, false, "WB 同步模型按钮可用");
+
+// OAuth 流程：发起 → 轮询 → 完成后重新检测
+const oauthButton = view.findAll(tree, node => node.type === "button" && view.textOf(node) === "OAuth 登录")[0];
+await oauthButton.props.onClick();
+assert.deepEqual(actions.map(a => a.action).filter(a => a.startsWith("oauth") || a === "rescan"), ["oauth-start", "oauth-poll", "rescan"], "OAuth：发起 → 轮询 → 重新检测");
+assert.equal(actions.find(a => a.action === "oauth-poll")?.payload?.loginId, "wbo_test", "轮询带会话 id");
+
+// 插件来源的登录态：显示来源并出现「退出登录」
+wbLogin = { state: "signed-in", source: "plugin", accountName: "演示B" };
+const wbIn = await renderSettled();
+assert.equal(view.textOf(wbIn).includes("已登录 · 演示B（OAuth 登录）"), true, "WB 插件登录显示来源");
+assert.equal(view.findAll(wbIn, node => node.type === "button" && view.textOf(node) === "退出登录").length, 1, "插件来源才出现退出登录");
+wbLogin = { state: "signed-out" };
+await renderSettled();
+
+// ── Trae 页签：连接器真实数据 ───────────────────────────────────────────────
 const initialTree = view.render(view.h(section.Component, props));
 const traeTab = view.findAll(initialTree, node => node.props.role === "tab" && node.key === "trae")[0];
 traeTab.props.onClick();
@@ -244,14 +267,14 @@ view.keysUnique(doubaoSettled, assert, "接入栏目（豆包）");
 	await settle(); await settle();
 }
 
-// ── 切回 WorkBuddy：占位恢复，不残留 Trae 数据 ──────────────────────────────
+// ── 切回 WorkBuddy：真实状态，不残留别家数据 ────────────────────────────────
 const beforeSwitch = view.render(view.h(section.Component, props));
 const wbTab = view.findAll(beforeSwitch, node => node.props.role === "tab" && node.key === "workbuddy")[0];
 wbTab.props.onClick();
 const wbTree = await renderSettled();
 const wbText = view.textOf(wbTree);
-console.error("[debug wb]", JSON.stringify(wbText).slice(0, 260));
-assert.equal(wbText.includes("等待直接接入"), true, "切回 WorkBuddy 显示占位");
+assert.equal(wbText.includes("未检测到 WorkBuddy 登录"), true, "切回 WorkBuddy 显示 WB 的真实登录态");
+assert.equal(wbText.includes("豆包 2.1 Pro"), false, "不残留豆包的模型行（数据归属校验）");
 assert.equal(wbText.includes("演示账号"), false, "不残留 Trae 的账号名");
 view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
 

@@ -6,7 +6,10 @@ import { loadHostModule, makeAssert } from "./helpers.mjs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-process.env.USERPROFILE = mkdtempSync(join(tmpdir(), "dsh-test-home-"));
+const SANDBOX = mkdtempSync(join(tmpdir(), "dsh-test-home-"));
+// 全部家目录环境变量一起沙箱化：WorkBuddy 桌面端凭据候选里有 %LOCALAPPDATA%CodeBuddyExtension…，
+// 只改 USERPROFILE 拦不住（曾因此用真实凭据发出一次只读积分请求）。
+for (const name of ["USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "DSH_HOME"]) process.env[name] = SANDBOX;
 
 const assert = makeAssert();
 const mod = await loadHostModule();
@@ -158,13 +161,16 @@ let clock = 1_000_000;
 	const before = await svc.refresh({ providerIds: [], force: false });
 	// 全量轮询不代取联动（无 sources）→ 豆包/WB 探测式缺席；Trae 走连接器（无登录 → 可行动错误条目），
 	// 5 家直连 + Trae 一条 = 6。
-	assert.equal(before.entries.length, 7, "全量默认 5 家直连 + Trae/豆包连接器（联动无 sources 静默缺席）");
+	assert.equal(before.entries.length, 8, "全量默认 5 家直连 + Trae/豆包/WorkBuddy 连接器（联动无 sources 静默缺席）");
 	const traeEntry = before.entries.find(e => e.providerId === "trae");
 	assert.equal(traeEntry?.state, "error", "Trae 未登录（测试环境无桌面端文件）如实报错");
 	assert.equal(traeEntry?.errorCode, "subusage/no-key", "Trae 未登录归 no-key（不是桥未装）");
 	const doubaoEntry = before.entries.find(e => e.providerId === "doubao");
 	assert.equal(doubaoEntry?.state, "error", "豆包未登录（测试环境无密封凭据）如实报错");
 	assert.equal(doubaoEntry?.errorCode, "subusage/no-key", "豆包未登录归 no-key");
+	const wbEntry = before.entries.find(e => e.providerId === "workbuddy");
+	assert.equal(wbEntry?.state, "error", "WorkBuddy 未登录（测试环境无桌面端文件/自有副本）如实报错");
+	assert.equal(wbEntry?.errorCode, "subusage/no-key", "WorkBuddy 未登录归 no-key");
 	const revision = before.settings.revision;
 	assert.equal(typeof revision === "string" && revision.length > 0, true, "revision 令牌");
 	// 关掉 Kimi：全量查询不再出现，点名查询也缺席。
@@ -256,25 +262,15 @@ let clock = 1_000_000;
 	assert.equal(named.entries[0]?.errorCode, "subusage/no-key", "豆包点名错误归 no-key");
 }
 
-// ── 9. WB / Trae 桥联动 ──────────────────────────────────────────────────────
+// ── 9. WorkBuddy / Trae 连接器直读：sources（页面代取形状）已不是它们的输入；测试环境没有
+//    桌面端登录文件（全部家目录环境变量已沙箱化），点名查询如实给 no-key。
+//    归一化与动作断言在 tests/test-workbuddy-connector.mjs / tests/test-trae-connector.mjs。
 {
 	const svc = new mod.AgentsUsageService(makeCtx(), { io: makeIo(), fetch: makeFetch(new Map()), now: () => clock });
-	// WB 未登录（ok:true 但 status signed-out）：auth 错误不回落旧数据。
-	const signedOut = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-out" } }] });
-	assert.equal(signedOut.entries[0]?.errorCode, "subusage/auth", "WB 未登录 → auth 错误");
-	assert.equal(signedOut.entries[0]?.error.includes("登录"), true, "WB 未登录文案指向登录");
-	// WB 登录后：月度积分包窗口正常（不带余额行）。
-	const wbOk = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1" }], credits: { total: 5000, packages: [{ packageName: "个人月度", monthly: true, size: 500, remain: 500 }] } } }] });
-	assert.equal(wbOk.entries[0]?.state, "ok", "WB 登录 → 读取成功");
-	assert.equal(wbOk.entries[0]?.windows[0]?.label, "个人月度", "WB 月度包窗口");
-	assert.equal(wbOk.entries[0]?.windows[0]?.percent, 0, "WB 已用 0 / 500");
-	assert.equal(wbOk.entries[0]?.extras.some(e => e.kind === "balance"), false, "WB 不带余额行");
-	// WB 没有月度包（只有总积分）：余额不再是读数 → 归一化失败如实报出。
-	const wbNoPack = await svc.refresh({ providerIds: ["workbuddy"], force: false, sources: [{ providerId: "workbuddy", ok: true, status: 200, body: { status: "signed-in", accounts: [{ id: "a1" }], credits: { total: 980, packages: [] } } }] });
-	assert.equal(wbNoPack.entries[0]?.state, "error", "WB 没有月度包 → 没有读数");
-	assert.equal(wbNoPack.entries[0]?.errorCode, "subusage/response", "WB 没有月度包按响应形状失败（不可重试）");
-	// Trae 连接器直读：sources（页面代取形状）不再是它的输入——测试环境没有桌面端登录文件，
-	// 点名查询如实给 no-key（指引登录桌面端），归一化断言移到 tests/test-trae-connector.mjs。
+	const wbNamed = await svc.refresh({ providerIds: ["workbuddy"], force: false });
+	assert.equal(wbNamed.entries[0]?.state, "error", "WorkBuddy 点名 → 连接器读取（无登录文件如实报错）");
+	assert.equal(wbNamed.entries[0]?.errorCode, "subusage/no-key", "WorkBuddy 点名错误归 no-key");
+	assert.equal(wbNamed.entries[0]?.error.includes("WorkBuddy"), true, "错误文案点名 WorkBuddy");
 	const traeNamed = await svc.refresh({ providerIds: ["trae"], force: false });
 	assert.equal(traeNamed.entries[0]?.state, "error", "Trae 点名 → 连接器读取（无登录文件如实报错）");
 	assert.equal(traeNamed.entries[0]?.errorCode, "subusage/no-key", "Trae 点名错误归 no-key");

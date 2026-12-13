@@ -96,16 +96,21 @@ export function mirrorLib(filter = () => true) {
 	return mirror;
 }
 
+// 同一进程共享一个镜像：两次载入同一模块必须得到同一个类实例（instanceof 判定依赖它）。
+let sharedMirror;
+function mirrorOnce() {
+	sharedMirror ??= mirrorLib();
+	return sharedMirror;
+}
+
 /** 载入 host：镜像整棵 lib/ 后 import index.js。 */
 export async function loadHostModule() {
-	const mirror = mirrorLib();
-	return import(pathToFileURL(join(mirror, "lib", "index.js")).href);
+	return import(pathToFileURL(join(mirrorOnce(), "lib", "index.js")).href);
 }
 
 /** 载入 host 树里的任意模块（走同一套镜像打桩；rel 相对 lib/）。 */
 export async function loadLibModule(rel) {
-	const mirror = mirrorLib();
-	return import(pathToFileURL(join(mirror, "lib", rel)).href);
+	return import(pathToFileURL(join(mirrorOnce(), "lib", rel)).href);
 }
 
 const DEFAULT_REACT = {
