@@ -198,7 +198,7 @@ assert.equal(checkinError?.code, "subusage/response", "非 0/9095 业务码 → 
 // + wire 名册（config_info_list 空列表，骨架已够展示）+ 官方名册缺席（失败可缺）→ 落盘。
 const DIRECTORY_ROWS = [
 	{
-		name: "glm-5.2", display_name: "GLM-5.2", context_window_tokens: { dev: 200000 },
+		name: "glm-5.2", display_name: "GLM-5.2", multimodal: true, context_window_tokens: { dev: 200000, max: 1000000 }, max_mode: true,
 		// features 是内嵌 JSON 字符串（上游 parseFeatures 只认字符串）。
 		features: JSON.stringify({ consumption_rate: { enable: true, data: { rate: 0.79 } }, reasoning: { enable: true } }),
 		reasoning_effort_config: { options: ["light", "high"], default_level: "high" }
@@ -222,6 +222,9 @@ assert.equal(glm?.name, "GLM-5.2", "行名取 display_name");
 assert.equal(glm?.rate, "x0.79", "倍率取 consumption_rate（enable 时）");
 assert.equal(glm?.contextWindow, 200000, "上下文取 context_window_tokens.dev");
 assert.deepEqual(glm?.efforts, ["low", "high"], "档位经 EFFORT_MAP 归一（light→low）");
+assert.equal(glm?.defaultEffort, "high", "默认思考档位随行透传");
+assert.equal(glm?.multimodal, true, "图片理解标记随行透传");
+assert.equal(glm?.contextMaxWindow, 1000000, "Max 上下文（max_mode 时）随行透传");
 const kimi = syncResult.catalog.find(row => row.id === "kimi-k3");
 assert.equal(kimi?.efforts === undefined, true, "未声明档位的行不编造档位");
 const savedRaw = JSON.parse(io.files.get(CONFIG_PATH));

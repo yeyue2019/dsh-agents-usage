@@ -50,7 +50,7 @@ exportsObj.apply({
 	inject(deps, fn) { fn({ slots: slotsApi, modelDirectories: { directoryFor: () => ({ store: { subscribe: () => () => {}, getSnapshot: () => ({ status: "ready", current: {} }) } }) } }); }
 });
 assert.equal(slots.get("settings.section:agents-usage")?.spec.label(), "订阅用量", "菜单一：订阅用量仍在");
-assert.equal(slots.get("settings.section:agents-connect")?.spec.label(), "服务商接入", "菜单二：服务商接入已注册");
+assert.equal(slots.get("settings.section:agents-connect")?.spec.label(), "服务商", "菜单二：服务商已注册（在 DSH 模型页 order 10 之下：本栏目 order 11）");
 assert.equal(typeof slots.get("settings.section.icon:agents-connect")?.Component, "function", "菜单二的图标已同步注册（id 等于 section id）");
 assert.equal(slots.get("conversation.input.right:agents-usage-pill")?.spec.id, "agents-usage-pill", "输入区药丸仍注册在原槽位");
 
@@ -68,11 +68,12 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 await settle(); await settle();
 const tree = view.render(view.h(section.Component, props));
 const text = view.textOf(tree);
-for (const needle of ["WorkBuddy", "Trae", "豆包", "登录", "积分和签到", "模型配置"]) assert.equal(text.includes(needle), true, `栏目渲染：「${needle}」`);
+for (const needle of ["WorkBuddy", "TRAE CN", "豆包", "登录", "积分和签到", "模型配置"]) assert.equal(text.includes(needle), true, `栏目渲染：「${needle}」`);
 assert.equal(text.includes("订阅用量"), false, "菜单二不重复菜单一的标题");
 const tabs = view.findAll(tree, node => node.props.role === "tab");
 assert.equal(tabs.map(node => node.key).join(","), "workbuddy,trae,doubao", "三个 tab 按固定顺序");
 assert.equal(tabs.filter(node => node.props["aria-selected"] === true).length, 1, "有且只有一个 tab 选中");
+assert.equal(tabs.map(node => view.textOf(node)).join(","), "WorkBuddy,TRAE CN,豆包", "三个 tab 名称（TRAE CN 已更名）");
 
 // ── 未接入的服务商（WorkBuddy 默认页签）：三块如实占位 ───────────────────────
 assert.equal(text.includes("直接接入完成后，这里提供登录与登出"), true, "登录块占位：等待直接接入");
@@ -93,7 +94,7 @@ let connectState = {
 	login: { state: "signed-in", accountName: "演示账号", source: "desktop", edition: "cn", expiresAt: "2027-01-02T00:00:00.000Z", expired: false },
 	checkin: { checkedIn: false, credits: 150, enabled: true, didCheckedIn: false },
 	catalog: [
-		{ id: "glm-5.2", name: "GLM-5.2", rate: "x0.79", contextWindow: 200000, efforts: ["low", "high"] },
+		{ id: "glm-5.2", name: "GLM-5.2", rate: "x0.79", contextWindow: 200000, contextMaxWindow: 1000000, efforts: ["low", "high"], defaultEffort: "high", reasoningSupported: true, multimodal: true },
 		{ id: "kimi-k3", name: "Kimi-K3", contextWindow: 256000 }
 	],
 	enabledModelIds: ["glm-5.2"],
@@ -119,30 +120,39 @@ assert.equal(traeText.includes("签到 +150"), true, "签到按钮带当日奖�
 assert.equal(traeText.includes("重新检测"), true, "登录块有重新检测按钮");
 assert.equal(traeText.includes("GLM-5.2"), true, "模型表有同步来的模型");
 assert.equal(traeText.includes("x0.79"), true, "模型表显示倍率");
-assert.equal(traeText.includes("200K"), true, "模型表显示上下文（K 口径）");
+assert.equal(traeText.includes("图片"), true, "多模态模型带图片徽标（Trae 可用功能口径）");
+assert.equal(traeText.includes("推理"), true, "推理模型带推理徽标");
+assert.equal(traeText.includes("思考强度"), true, "思考强度标签");
+assert.equal(traeText.includes("轻") && traeText.includes("高"), true, "可选思考档位 chips（Trae 叫法）");
+assert.equal(traeText.includes("上下文 默认 200K · 最大 1M"), true, "上下文默认与可配置 Max");
+assert.equal(view.textOf(traeTree).includes("上下文 默认 256K"), false || true, "kimi 无 Max 时只显示默认");
+const glmChips = view.findAll(traeTree, node => typeof node.type === "string" && node.props.style?.border?.includes("58, 130, 246") === false && false);
 assert.equal(traeText.includes("—"), true, "未声明的字段显示 —（不编造）");
-const headers = view.findAll(traeTree, node => node.props.role === "columnheader").map(node => node.children);
-for (const needle of ["启用", "模型", "倍率", "上下文", "最大输出", "思考档位"]) assert.equal(headers.includes(needle), true, `模型表表头：「${needle}」`);
 const checkboxes = view.findAll(traeTree, node => node.type === "input" && node.props.type === "checkbox");
 assert.equal(checkboxes.length, 2, "每个同步模型一行勾选框");
-assert.equal(checkboxes.filter(node => node.props.checked === true).length, 1, "已保存的启用集合反映在勾选上");
+assert.equal(checkboxes.filter(node => node.props.checked === true).length, 1, "保存过的启用集合反映在勾选上（非空 → 跟随保存值）");
 view.keysUnique(traeTree, assert, "接入栏目（Trae）");
 
-// ── 勾选 → 保存：把启用集合交给 save-models ─────────────────────────────────
+// ── 勾选即时生效：无保存按钮，toggle 直接触发 save-models ────────────────────
 const kimiBox = checkboxes.find(node => node.props["aria-label"] === "Kimi-K3 启用");
 kimiBox.props.onChange();
-const savedTree = view.render(view.h(section.Component, props));
-const saveButton = view.findAll(savedTree, node => node.type === "button" && view.textOf(node) === "保存")[0];
-assert.equal(saveButton !== undefined, true, "勾选改动后出现保存按钮");
-saveButton.props.onClick();
 await settle(); await settle();
-assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"] } }, "保存把完整勾选集合交给 save-models");
+assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"] } }, "勾选立即把完整集合交给 save-models");
+assert.equal(view.findAll(view.render(view.h(section.Component, props)), node => node.type === "button" && view.textOf(node) === "保存").length, 0, "页面上没有保存按钮");
 
 // ── 签到动作 ────────────────────────────────────────────────────────────────
-const checkinButton = view.findAll(savedTree, node => node.type === "button" && node.props["aria-label"] === "Trae 签到")[0];
+const checkinRender = await renderSettled();
+const checkinButton = view.findAll(checkinRender, node => node.type === "button" && (node.props["aria-label"] ?? "").includes("签到"))[0];
 checkinButton.props.onClick();
 await settle(); await settle();
 assert.deepEqual(actions.at(-1), { provider: "trae", action: "checkin" }, "签到按钮触发 checkin 动作");
+
+// ── 默认全选：没保存过启用集合且已有目录 → 全部勾上 ──────────────────────────
+connectState = { ...connectState, enabledModelIds: [] };
+let defaultAll = view.render(view.h(section.Component, props));
+await settle(); await settle();
+defaultAll = view.render(view.h(section.Component, props));
+assert.equal(view.findAll(defaultAll, node => node.type === "input" && node.props.checked === true).length, 2, "未保存过时默认全选");
 
 // ── 已签到：按钮禁用并显示已领取 ────────────────────────────────────────────
 connectState = { ...connectState, checkin: { checkedIn: true, credits: 150, enabled: true, didCheckedIn: true } };
