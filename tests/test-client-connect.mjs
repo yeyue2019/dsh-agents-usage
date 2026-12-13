@@ -163,8 +163,9 @@ assert.equal(rowNodes.some(node => view.textOf(node).includes("可用")), true, 
 assert.equal(view.textOf(testedTree).includes("测试中…") === false, true, "非测试态不显示测试中");
 
 // ── 测试模型按钮 ────────────────────────────────────────────────────────────
-const testButton = view.findAll(await renderSettled(), node => node.type === "button" && view.textOf(node) === "测试已勾选")[0];
-assert.equal(testButton !== undefined, true, "批量测试按钮存在（测试已勾选）");
+const testButton = view.findAll(await renderSettled(), node => node.type === "button" && node.props["aria-label"] === "测试")[0];
+assert.equal(testButton !== undefined, true, "批量测试按钮存在（aria-label=测试）");
+assert.equal(testButton.props.title.includes("只测试已经勾选"), true, "问号提示：只测试已经勾选的模型");
 testButton.props.onClick();
 await settle(); await settle();
 assert.equal(actions.at(-1)?.action, "test-models", "测试按钮触发 test-models 动作");

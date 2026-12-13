@@ -2,6 +2,11 @@
 // 覆盖：env-only 凭据两级解析、60s TTL 缓存与 force 穿透、可重试失败 retainPrevious(stale)、
 // 开关关闭静默缺席、save 持久化与 revision 冲突、未知 provider、detectConfigured。
 import { loadHostModule, makeAssert } from "./helpers.mjs";
+// 豆包上游 homeDir() 读 USERPROFILE：重定向到临时目录，测试绝不触碰真实密封凭据/真实网络。
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+process.env.USERPROFILE = mkdtempSync(join(tmpdir(), "dsh-test-home-"));
 
 const assert = makeAssert();
 const mod = await loadHostModule();
@@ -153,10 +158,13 @@ let clock = 1_000_000;
 	const before = await svc.refresh({ providerIds: [], force: false });
 	// 全量轮询不代取联动（无 sources）→ 豆包/WB 探测式缺席；Trae 走连接器（无登录 → 可行动错误条目），
 	// 5 家直连 + Trae 一条 = 6。
-	assert.equal(before.entries.length, 6, "全量默认 5 家直连 + Trae 连接器（联动无 sources 静默缺席）");
+	assert.equal(before.entries.length, 7, "全量默认 5 家直连 + Trae/豆包连接器（联动无 sources 静默缺席）");
 	const traeEntry = before.entries.find(e => e.providerId === "trae");
 	assert.equal(traeEntry?.state, "error", "Trae 未登录（测试环境无桌面端文件）如实报错");
 	assert.equal(traeEntry?.errorCode, "subusage/no-key", "Trae 未登录归 no-key（不是桥未装）");
+	const doubaoEntry = before.entries.find(e => e.providerId === "doubao");
+	assert.equal(doubaoEntry?.state, "error", "豆包未登录（测试环境无密封凭据）如实报错");
+	assert.equal(doubaoEntry?.errorCode, "subusage/no-key", "豆包未登录归 no-key");
 	const revision = before.settings.revision;
 	assert.equal(typeof revision === "string" && revision.length > 0, true, "revision 令牌");
 	// 关掉 Kimi：全量查询不再出现，点名查询也缺席。
@@ -239,46 +247,13 @@ let clock = 1_000_000;
 	assert.equal(err5xx.entries[0].errorCode, "subusage/http", "非认证失败不回落");
 }
 
-// ── 8. 豆包桥联动：页面代取 sources → 归一化；404 缺席；失败 stale ───────────
+// ── 8. 豆包现在是连接器直读：sources 套路已移除，点名查询走连接器条目（未登录 → no-key，
+//    由上游语义测试覆盖 tests/test-doubao-connector.mjs）。
 {
-	const ROUTE_BODY = { ok: true, plan: "doubao-pro", exhausted: false, windows: { monthly: { usedPercent: 34, resetsAt: "2026-12-31T00:00:00.000Z", usedAmount: 3400, totalAmount: 10000 }, incentive: [{ usedPercent: 10, label: "激励额度", usedAmount: 100, totalAmount: 1000 }] }, available: 6600, error: null };
-	const source = rows => ({ providerIds: ["doubao"], force: false, sources: rows });
 	const svc = new mod.AgentsUsageService(makeCtx(), { io: makeIo(), fetch: makeFetch(new Map()), now: () => clock });
-	const ok = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }]));
-	const entry = ok.entries.find(e => e.providerId === "doubao");
-	assert.equal(entry?.state, "ok", "豆包 sources → 归一化成功");
-	assert.equal(entry.windows.length, 2, "豆包 月度+激励窗口");
-	assert.equal(entry.keySource, "bridge", "豆包 keySource = bridge");
-	// 桥未装（页面 fetch 404）：默认查询静默缺席；点名查询给安装指引。
-	const notFound = await svc.refresh({ providerIds: [], force: false, sources: [{ providerId: "doubao", ok: false, status: 404, body: null }] });
-	assert.equal(notFound.entries.some(e => e.providerId === "doubao"), false, "404 默认查询静默缺席");
-	const named = await svc.refresh({ providerIds: ["doubao"], force: false, sources: [{ providerId: "doubao", ok: false, status: 404, body: null }] });
-	assert.equal(named.entries[0]?.errorCode, "subusage/bridge-missing", "404 点名给安装指引");
-	// 页面代取失败（非 404）：上次成功数据 stale 回放。
-	const failed = await svc.refresh(source([{ providerId: "doubao", ok: false, status: 500, body: null }]));
-	const staleEntry = failed.entries.find(e => e.providerId === "doubao");
-	assert.equal(staleEntry?.state, "ok", "代取失败回放旧数据 state=ok");
-	assert.equal(staleEntry?.freshness, "stale", "标 stale");
-	// 桥上游报错（body.ok=false）：可重试失败 → stale 回放。
-	const upstreamError = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: { ...ROUTE_BODY, ok: false, error: "登录已过期" } }]));
-	assert.equal(upstreamError.entries.find(e => e.providerId === "doubao")?.freshness, "stale", "桥上游报错 stale 回放");
-	// 缺 sources 行（限频窗口内跳过代取）：原样回放上次的成功读数——没有失败就不标 stale，
-	// updatedAt 仍是上次成功读取的时间（时钟推进超过 TTL 也一样）。
-	const lastGood = await svc.refresh(source([{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }]));
-	clock += 61000;
-	const noSource = await svc.refresh({ providerIds: ["doubao"], force: false });
-	assert.equal(noSource.entries[0]?.state, "ok", "无 sources 行回放缓存");
-	assert.equal(noSource.entries[0]?.freshness, "fresh", "限频跳过不是读取失败，不标 stale");
-	assert.equal(noSource.entries[0]?.updatedAt, lastGood.entries[0]?.updatedAt, "回放的 updatedAt 保持上次成功读取时间");
-	assert.equal(noSource.entries[0]?.error, undefined, "回放不带失败原因");
-	// 非法 sources 行：wire 校验拒绝。
-	let threw = null;
-	try { await svc.refresh({ providerIds: ["doubao"], force: false, sources: [{ providerId: "kimi-coding", ok: true, status: 200, body: {} }] }); } catch (e) { threw = e; }
-	assert.equal(threw !== null, true, "非代取型 provider 的 sources 行被拒绝");
-	// 开关关闭：即使带了 sources 也静默缺席。
-	await svc.save({ visibility: { providers: { "doubao": false } } });
-	const off = await svc.refresh({ providerIds: [], force: false, sources: [{ providerId: "doubao", ok: true, status: 200, body: ROUTE_BODY }] });
-	assert.equal(off.entries.some(e => e.providerId === "doubao"), false, "开关关闭优先于 sources");
+	const named = await svc.refresh({ providerIds: ["doubao"], force: false });
+	assert.equal(named.entries[0]?.state, "error", "豆包点名 → 连接器读取（未登录如实报错）");
+	assert.equal(named.entries[0]?.errorCode, "subusage/no-key", "豆包点名错误归 no-key");
 }
 
 // ── 9. WB / Trae 桥联动 ──────────────────────────────────────────────────────
