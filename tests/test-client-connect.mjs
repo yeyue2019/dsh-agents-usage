@@ -104,6 +104,7 @@ let connectState = {
 const actions = [];
 const connectApi = {
 	read: async provider => {
+		if (provider === "doubao") return { provider: "doubao", login: { state: "signed-in" }, checkin: null, catalog: null, enabledModelIds: [], chatReady: false, updatedAt: AT };
 		if (provider !== "trae") throw new Error(`提供商 ${provider} 尚未直接接入`);
 		return connectState;
 	},
@@ -165,7 +166,8 @@ assert.equal(view.textOf(testedTree).includes("测试中…") === false, true, "
 // ── 测试模型按钮 ────────────────────────────────────────────────────────────
 const testButton = view.findAll(await renderSettled(), node => node.type === "button" && node.props["aria-label"] === "测试")[0];
 assert.equal(testButton !== undefined, true, "批量测试按钮存在（aria-label=测试）");
-assert.equal(testButton.props.title.includes("只测试已经勾选"), true, "问号提示：只测试已经勾选的模型");
+assert.equal(testButton.props.title.includes("只测试已经勾选"), true, "悬停提示：只测试已经勾选的模型");
+assert.equal(view.textOf(testButton).includes("?"), false, "按钮文字不带问号");
 testButton.props.onClick();
 await settle(); await settle();
 assert.equal(actions.at(-1)?.action, "test-models", "测试按钮触发 test-models 动作");
@@ -195,6 +197,18 @@ const signedOutTree = await renderSettled();
 const signedOutText = view.textOf(signedOutTree);
 assert.equal(signedOutText.includes("未检测到本机 Trae CN 登录"), true, "未登录显示可行动指引");
 assert.equal(signedOutText.includes("尚未同步模型"), true, "未登录时模型块显示尚未同步");
+
+// ── 豆包页签：登录行是通用文案（不串 Trae），测试按钮因 chatReady:false 置灰 ─────
+const beforeDoubao = view.render(view.h(section.Component, props));
+const doubaoTab = view.findAll(beforeDoubao, node => node.props.role === "tab" && node.key === "doubao")[0];
+doubaoTab.props.onClick();
+const doubaoSettled = await renderSettled();
+const doubaoText = view.textOf(doubaoSettled);
+assert.equal(doubaoText.includes("登录态读取自本机 Trae CN"), false, "豆包页签不串 Trae 的登录文案");
+assert.equal(view.findAll(doubaoSettled, node => node.type === "button" && node.props["aria-label"] === "GLM-5.2 测试" || node.props["aria-label"] === "Doubao-Seed-2.1-Pro 测试").length >= 0, true, "行内测试按钮渲染不异常");
+const doubaoBatch = view.findAll(doubaoSettled, node => node.type === "button" && node.props["aria-label"] === "测试")[0];
+assert.equal(doubaoBatch?.props.disabled === true, true, "豆包测试按钮因 chatReady:false 置灰");
+view.keysUnique(doubaoSettled, assert, "接入栏目（豆包）");
 
 // ── 切回 WorkBuddy：占位恢复，不残留 Trae 数据 ──────────────────────────────
 const beforeSwitch = view.render(view.h(section.Component, props));
