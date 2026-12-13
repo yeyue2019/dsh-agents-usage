@@ -236,11 +236,16 @@ const saved1 = await trae.connectAction("trae", "save-models", { enabledModelIds
 assert.deepEqual(saved1.enabledModelIds, ["glm-5.2", "kimi-k3"], "启用集合去重且只收字符串");
 const savedRaw2 = JSON.parse(io.files.get(CONFIG_PATH));
 assert.equal(savedRaw2.connect.trae.catalog.length >= 1, true, "save-models 不洗掉目录快照");
-// 第二次 save 只带空数组：enabledModelIds 缺席（白名单幂等），目录仍在。
-await trae.connectAction("trae", "save-models", { enabledModelIds: [] });
+// 第二次 save 带 contextMaxIds：启用集合与目录都保留，contextMax 落盘。
+await trae.connectAction("trae", "save-models", { enabledModelIds: ["glm-5.2", "kimi-k3"], contextMaxIds: ["glm-5.2"] });
 const savedRaw3 = JSON.parse(io.files.get(CONFIG_PATH));
-assert.equal(savedRaw3.connect.trae.enabledModelIds === undefined, true, "空启用集合不落属性");
-assert.equal(savedRaw3.connect.trae.catalog.length >= 1, true, "空启用集合不影响目录");
+assert.deepEqual(savedRaw3.connect.trae.enabledModelIds, ["glm-5.2", "kimi-k3"], "启用集合保留");
+assert.deepEqual(savedRaw3.connect.trae.contextMaxIds, ["glm-5.2"], "contextMaxIds 落盘");
+assert.equal(savedRaw3.connect.trae.catalog.length >= 1, true, "带 contextMaxIds 的保存不影响目录");
+// 第三次 save：contextMaxIds 清空 → 不落属性（白名单幂等）。
+await trae.connectAction("trae", "save-models", { enabledModelIds: ["glm-5.2", "kimi-k3"], contextMaxIds: [] });
+const savedRaw4 = JSON.parse(io.files.get(CONFIG_PATH));
+assert.equal(savedRaw4.connect.trae.contextMaxIds === undefined, true, "空 contextMaxIds 不落属性");
 
 // rescan：强制重读登录态。
 responses = {};

@@ -125,8 +125,13 @@ assert.equal(traeText.includes("推理"), true, "推理模型带推理徽标");
 assert.equal(traeText.includes("思考强度"), true, "思考强度标签");
 assert.equal(traeText.includes("轻") && traeText.includes("高"), true, "可选思考档位 chips（Trae 叫法）");
 assert.equal(traeText.includes("上下文 默认 200K · 最大 1M"), true, "上下文默认与可配置 Max");
-assert.equal(view.textOf(traeTree).includes("上下文 默认 256K"), false || true, "kimi 无 Max 时只显示默认");
-const glmChips = view.findAll(traeTree, node => typeof node.type === "string" && node.props.style?.border?.includes("58, 130, 246") === false && false);
+assert.equal(view.textOf(traeTree).includes("上下文 默认 256K"), true, "kimi 无 Max 时只显示默认");
+const ctxSwitches = view.findAll(traeTree, node => node.props.role === "switch");
+assert.equal(ctxSwitches.length, 1, "更大上下文开关只在声明 Max 的模型上出现");
+assert.equal(ctxSwitches[0].props["aria-checked"], false, "更大上下文默认关闭（对齐 Trae）");
+ctxSwitches[0].props.onClick();
+await settle(); await settle();
+assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2"], contextMaxIds: ["glm-5.2"] } }, "打开更大上下文即时保存 contextMaxIds（启用集合不受影响）");
 assert.equal(traeText.includes("—"), true, "未声明的字段显示 —（不编造）");
 const checkboxes = view.findAll(traeTree, node => node.type === "input" && node.props.type === "checkbox");
 assert.equal(checkboxes.length, 2, "每个同步模型一行勾选框");
@@ -137,7 +142,7 @@ view.keysUnique(traeTree, assert, "接入栏目（Trae）");
 const kimiBox = checkboxes.find(node => node.props["aria-label"] === "Kimi-K3 启用");
 kimiBox.props.onChange();
 await settle(); await settle();
-assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"] } }, "勾选立即把完整集合交给 save-models");
+assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"], contextMaxIds: [] } }, "勾选立即把完整集合（含当前上下文选择）交给 save-models");
 assert.equal(view.findAll(view.render(view.h(section.Component, props)), node => node.type === "button" && view.textOf(node) === "保存").length, 0, "页面上没有保存按钮");
 
 // ── 签到动作 ────────────────────────────────────────────────────────────────
