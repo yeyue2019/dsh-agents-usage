@@ -19,5 +19,5 @@
 
 - 单账号：账号池 / 导入导出 / 企业与国际版 / 自动签到批量 / perAccountCheckinDevice 派生设备号全部不接。
 - 不落盘：上游把刷新后的令牌写 `~/.dsh/.trae-auth.<region>.json`，本连接器不写。
-- 路由 id：接管对话后仍用 `connect-trae-models`（现役桥的 id，保住默认模型与已有会话）；第一步不注册路由，与桥共存。
+- 路由 id：接管对话后仍用 `connect-trae-models`（现役桥的 id，保住默认模型与已有会话）。**第二步已接**：`chat.js` 装配 solo 上游客户端 → solo-bridge（SSE→OpenAI 块）→ 回环 shim（bearer/回环守卫）→ `createTraeAdapter`，全部来自上游 MIT 组件；`registerTraeRoute` 做让位判定（`listProviders` 已有该 id 或异常 → 跳过注册，卸桥重启后自动接管）。目录同步的完整行经 `applyModels` 灌回适配器（catalog + wire 表 + profiles 失效重建）。不调 `registerConfigurableProviders` / `registerModelDiscovery`——模型进会话选择器、不进 DSH「设置 → 模型」页。**真机验证点**：卸载 Trae 桥并重启后，会话模型选择器应出现 Trae 模型且可对话。
 - 未验证：新续期契约（设备证明）在真机上的实际触发；CLI 兜底路径（本机只有桌面端登录）。

@@ -60,7 +60,16 @@ const resolveDshHome = () => process.env.DSH_TEST_HOME ?? stubTmpdir();`,
 const ReasoningEffortId = { minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
 const resolveRetryPolicy = () => ({ attempts: 0 });`,
 	"@deepseek-ai/dsh-llm-pi-ai": `
-class PiAiAdapter {}`
+class PiAiAdapter { constructor(options) { Object.assign(this, options ?? {}); } }`,
+	// pi-ai 桩：createProvider 透传（adapter 只消费 id/models/auth/api）；lazy 子路径返回空 api 对象。
+	"@earendil-works/pi-ai": `
+const createProvider = (options) => ({ ...options, models: options.models ?? [] });
+const isContextOverflow = () => false;
+const createAssistantMessageEventStream = () => ({ });
+`,
+	"@earendil-works/pi-ai/api/openai-completions.lazy": `
+const openAICompletionsApi = () => ({ kind: 'openai-completions' });
+`
 };
 
 /**
@@ -75,7 +84,7 @@ export function mirrorLib(filter = () => true) {
 		if (!filter(file)) continue;
 		let code = readFileSync(join(LIB, file), "utf8");
 		// 上游转换件（单引号）与自研件（双引号）都要打桩。
-		code = code.replace(/import \{([^}]+)\} from (["'])(@deepseek-ai\/[^"']+)\2;?/g, (_, names, _quote, pkg) => {
+		code = code.replace(/import \{([^}]+)\} from (["'])(@deepseek-ai\/[^"']+|@earendil-works\/pi-ai(?:\/api\/openai-completions\.lazy)?)\2;?/g, (_, names, _quote, pkg) => {
 			const stub = HOST_STUBS[pkg];
 			if (stub === undefined) throw new Error(`host 源文件 ${file} 引入了未打桩的核心包：${pkg}`);
 			return stub;
