@@ -310,7 +310,6 @@ let clock = 1_000_000;
 	status = readStatus();
 	assert.equal(status.routes.doubao.state, "ready", "路由在 listProviders 且能报出模型 → ready");
 	assert.equal(status.routes.doubao.models, 2, "记录报出的模型数");
-	assert.equal(status.routes.doubao.resolved, "ok", "首个模型能解析");
 
 	await svc._verifyChat(runtime("workbuddy", { listProviders: () => [] }), "workbuddy", {});
 	assert.equal(readStatus().routes.workbuddy.state, "failed", "注册后 listProviders 里没有该路由 → failed");
@@ -321,8 +320,55 @@ let clock = 1_000_000;
 	assert.equal(status.routes["connect-trae-models"].state, "failed", "运行时 listModels 抛错 → failed");
 	assert.equal(status.routes["connect-trae-models"].detail.includes("adapter.listModels is not a function"), true, "失败原因带原始报错");
 
+	// 目录投影逐个 resolveModelInfo：任何一个抛错，这家在选择器里就整家消失 → 如实记 failed。
+	await svc._verifyChat(runtime("doubao", { resolveModelInfo: async (_route, id) => { if (id === "doubao-m2") throw new TypeError("bad model row"); return { id }; } }), "doubao", {});
+	status = readStatus();
+	assert.equal(status.routes.doubao.state, "failed", "任一模型 resolveModelInfo 抛错 → failed（选择器里这家会消失）");
+	assert.equal(status.routes.doubao.detail.includes("resolveModelInfo") && status.routes.doubao.detail.includes("bad model row"), true, "失败原因点名 resolveModelInfo 与原始报错");
+	assert.equal(status.routes.doubao.models, 2, "失败时仍记录模型数");
+
+	// 恢复 ready，供下面 connectRead 断言
+	await svc._verifyChat(runtime("doubao"), "doubao", {});
 	const after = await svc.connectRead({ provider: "doubao" });
 	assert.equal(after.chat?.state, "ready", "connectRead 反映最新路由状态");
+}
+
+// ── 11. WorkBuddy 对话路由：真实连接器 + 真实 shim（沙箱里无凭据、无网络）——
+//    回归：连接器给的是凭据层对象本身，service 当成工厂函数调用会在真机上抛
+//    「connector.credentialStore is not a function」（真机状态文件里抓到的）。
+{
+	const files = new Map();
+	files.set(mod.CONFIG_PATH, JSON.stringify({
+		revision: 1, visibility: { providers: {} },
+		connect: { workbuddy: {
+			catalog: [{ id: "glm-5.3", name: "GLM-5.3", contextWindow: 200000, efforts: ["low", "high"], defaultEffort: "high", reasoningSupported: true }],
+			enabledModelIds: ["glm-5.3"]
+		} }
+	}));
+	const svc = new mod.AgentsUsageService(makeCtx(), { io: makeIo(files), fetch: makeFetch(new Map()), now: () => clock });
+	const disposers = [];
+	const registered = [];
+	const scope = {
+		effect: fn => { const dispose = fn(); if (typeof dispose === "function") disposers.push(dispose); },
+		llm: {
+			registerAdapter: routes => { registered.push(...routes); },
+			listProviders: () => registered.map(id => ({ id })),
+			listModels: async () => [{ id: "glm-5.3" }],
+			resolveModelInfo: async () => ({ id: "glm-5.3" })
+		}
+	};
+	svc._registerWorkBuddyChat(scope);
+	const deadline = Date.now() + 10000;
+	let status;
+	for (;;) {
+		status = JSON.parse(files.get(mod.CHAT_STATUS_PATH));
+		if (status.routes.workbuddy.state !== "pending" || Date.now() > deadline) break;
+		await new Promise(resolve => setTimeout(resolve, 50));
+	}
+	assert.equal(status.routes.workbuddy.state, "ready", `WorkBuddy 路由注册成功（真实连接器 + 真实 shim）${status.routes.workbuddy.detail ? ` — ${status.routes.workbuddy.detail}` : ""}`);
+	assert.deepEqual(registered, ["workbuddy"], "注册路由 id 为 workbuddy");
+	assert.equal(status.routes.workbuddy.models, 1, "注册后核对走运行时 listModels");
+	for (const dispose of disposers) dispose();
 }
 
 assert.summary();
