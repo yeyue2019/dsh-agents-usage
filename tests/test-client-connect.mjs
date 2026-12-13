@@ -278,4 +278,44 @@ assert.equal(wbText.includes("豆包 2.1 Pro"), false, "不残留豆包的模型
 assert.equal(wbText.includes("演示账号"), false, "不残留 Trae 的账号名");
 view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
 
+// ── 页签切换的异步隔离：OAuth 等待行不串台；迟到的别家结果不覆盖当前页签 ─────────
+{
+	let releaseWb;
+	const gate = new Promise(resolve => { releaseWb = resolve; });
+	const real = props.connect;
+	props.connect = {
+		read: async p => {
+			if (p === "workbuddy") { await gate; return { provider: "workbuddy", login: { state: "signed-out" }, checkin: null, catalog: null, enabledModelIds: [], chatReady: false, updatedAt: AT }; }
+			return real.read(p);
+		},
+		action: async (p, a, payload) => {
+			// 轮询一直 pending，expiresIn 很短 → 流程很快超时收尾（不改动任何状态）。
+			if (a === "oauth-start") return { provider: p, action: a, ok: true, loginId: "wbo_x", verificationUri: "https://www.codebuddy.cn/login?state=x", expiresIn: 0.03 };
+			if (a === "oauth-poll") return { provider: p, action: a, ok: true, pending: true };
+			return real.action(p, a, payload);
+		}
+	};
+	props.pollIntervalMs = 5;
+	let isoTree = view.render(view.h(section.Component, props));
+	view.findAll(isoTree, node => node.props.role === "tab" && node.key === "workbuddy")[0].props.onClick();
+	isoTree = await renderSettled();
+	const isoOauth = view.findAll(isoTree, node => node.type === "button" && view.textOf(node) === "OAuth 登录")[0];
+	void isoOauth.props.onClick(); // 不 await：模拟用户发起后切走
+	await settle(); await settle();
+	isoTree = view.render(view.h(section.Component, props));
+	assert.equal(view.textOf(isoTree).includes("已在浏览器打开授权页"), true, "发起后本服务商页签显示 OAuth 等待行");
+	view.findAll(isoTree, node => node.props.role === "tab" && node.key === "doubao")[0].props.onClick();
+	isoTree = await renderSettled();
+	assert.equal(view.textOf(isoTree).includes("已在浏览器打开授权页"), false, "切到豆包后不显示 WorkBuddy 的 OAuth 等待行");
+	assert.equal(view.textOf(isoTree).includes("扫码登录"), true, "豆包页签是自己的登录入口");
+	releaseWb(); // 放行 WorkBuddy 的旧读取：迟到的别家结果不得覆盖当前页签
+	await settle(); await settle();
+	isoTree = view.render(view.h(section.Component, props));
+	assert.equal(view.textOf(isoTree).includes("扫码登录"), true, "迟到的别家结果不覆盖当前页签的登录块");
+	assert.equal(view.textOf(isoTree).includes("未检测到 WorkBuddy 登录"), false, "当前页签不显示别家的登录文案");
+	await new Promise(resolve => setTimeout(resolve, 60)); // 让后台 OAuth 轮询超时收尾
+	props.connect = real;
+	props.pollIntervalMs = 0;
+}
+
 assert.summary();
