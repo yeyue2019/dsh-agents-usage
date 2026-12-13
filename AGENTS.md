@@ -58,4 +58,4 @@
 - 修改后运行 `npm test`（全量语法检查 + 隔离回归 + 契约比对）；隔离测试不替代真实账号验收。
 - 语法检查已并入 `npm test`（`tools/check-syntax.mjs` 扫 `lib/` 与 `tools/` 全部 `.js`）；单个文件可 `node --check <文件>`。
 - 改客户端代码后确认 `tests/test-client-render.mjs`（药丸 + 弹层）与 `tests/test-client-connect.mjs`（服务商接入栏目 + 分块加载）都在通过状态。
-- 本地安装：`npm pack` 后 `dsh plugin --profile <目标> add ./dsh-agents-usage-<版本>.tgz`；重载需 Host 与 Client 一起生效。
+- 安装：从 GitHub 装——`dsh plugin --profile <目标> add github:yeyue2019/dsh-agents-usage`，或插件 → 添加插件填同款 spec；重载需 Host 与 Client 一起生效。**GitHub 源不看工作区**：改动要先 push 再重装才生效；开发调试改用本地目录安装（`dsh plugin --profile <目标> add <仓库目录>`）保持热更新。

@@ -23,15 +23,16 @@
 
 **凭据不手动输入、不落盘**：解析顺序为 DSH 凭据服务（provider 配置保存的 Key）→ 启动环境变量。插件配置文件只存显示开关（`~/.dsh/dsh-agents-usage.json`），无任何秘密。
 
-## 本地安装
+## 安装（GitHub 源）
 
 ```console
-# 在本仓库目录打包，然后按目标 Profile 安装（web 是示例名，替换为实际 Profile）
-npm pack
-dsh plugin --profile web add ./dsh-agents-usage-0.1.0.tgz
+# 按目标 Profile 安装（web 是示例名，替换为实际 Profile）
+dsh plugin --profile web add github:yeyue2019/dsh-agents-usage
 ```
 
-也可直接试目录路径安装（以 `dsh plugin --help` 实际支持的形态为准）。安装后按部署方式重载 DSH，让 Host 与 Client 一起生效。
+或在 DSH 里走 **插件 → 添加插件**，安装来源填 `github:yeyue2019/dsh-agents-usage`（以 `dsh plugin --help` 实际支持的形态为准）。安装后按部署方式重载 DSH，让 Host 与 Client 一起生效。
+
+GitHub 源拉取的是远端最新提交，不是本地工作区：**改动要先 push 再重装才生效**。开发调试想让改动实时生效时，改用本地目录安装（`dsh plugin --profile web add <仓库目录>`）。
 
 1. **确认凭据**：对应提供商的环境变量（或 DSH 提供商配置里保存的 Key）存在。
 2. **回到对话**：选择该提供商的模型，输入区出现用量药丸；点开看明细。
