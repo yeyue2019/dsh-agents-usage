@@ -145,6 +145,13 @@ await settle(); await settle();
 assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"], contextMaxIds: [] } }, "勾选立即把完整集合（含当前上下文选择）交给 save-models");
 assert.equal(view.findAll(view.render(view.h(section.Component, props)), node => node.type === "button" && view.textOf(node) === "保存").length, 0, "页面上没有保存按钮");
 
+// ── 测试模型按钮 ────────────────────────────────────────────────────────────
+const testButton = view.findAll(await renderSettled(), node => node.type === "button" && view.textOf(node) === "测试模型")[0];
+assert.equal(testButton !== undefined, true, "测试模型按钮存在");
+testButton.props.onClick();
+await settle(); await settle();
+assert.equal(actions.at(-1)?.action, "test-models", "测试按钮触发 test-models 动作");
+
 // ── 签到动作 ────────────────────────────────────────────────────────────────
 const checkinRender = await renderSettled();
 const checkinButton = view.findAll(checkinRender, node => node.type === "button" && (node.props["aria-label"] ?? "").includes("签到"))[0];

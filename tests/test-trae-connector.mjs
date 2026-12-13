@@ -257,6 +257,35 @@ const parsed = settingsMod.parseSettings(savedRaw);
 const reparsed = settingsMod.parseSettings(parsed);
 assert.equal(JSON.stringify(parsed) === JSON.stringify(reparsed), true, "connect 段双 parse 幂等");
 
+// ── 目录实时生效（勾选/上下文 → onModelsSynced）与模型测试 ────────────────────
+const synced = [];
+const io2 = memoryIo();
+const trae2 = connectorMod.createTraeConnector({
+	platform: "win32", home: connectorHome("sync2"), env: {},
+	readFile: async p => readFileSync(p, "utf8"), io: io2, fetch: fetcher, now: clock,
+	onModelsSynced: models => synced.push(models)
+});
+responses = {
+	"solo.trae.cn": { data: { list: [{ function: "chat", models: DIRECTORY_ROWS }] } },
+	"mchost.guru": { config_info_list: [] }
+};
+await trae2.connectAction("trae", "sync-models");
+assert.equal(synced.length, 1, "同步后向适配器灌入一次");
+assert.equal(synced[0].length >= 2, true, "未保存过启用集合 → 服务全部");
+await trae2.connectAction("trae", "save-models", { enabledModelIds: ["glm-5.2"], contextMaxIds: [] });
+assert.equal(synced.length, 2, "勾选即时重灌适配器");
+assert.deepEqual(synced[1].map(m => m.id), ["glm-5.2"], "启用集合过滤实时生效");
+await trae2.connectAction("trae", "save-models", { enabledModelIds: ["glm-5.2"], contextMaxIds: ["glm-5.2"] });
+assert.equal(synced[2][0].contextWindow, 1000000, "更大上下文映射服务窗口");
+let testErr = null;
+try { await trae2.connectAction("trae", "test-models"); } catch (e) { testErr = e; }
+assert.equal(testErr?.code, "subusage/unknown-provider", "未接管对话路由时测试按钮如实拒绝");
+trae2.setChatStream(async () => ({ ok: true, response: { text: async () => JSON.stringify({ choices: [{ message: { content: "ok" } }] }) } }));
+responses = { ...responses, "web_user_ent_usage": { usage_summary: { total_amount: 600, consumed_amount: 60 }, user_entitlement_pack_list: [] } };
+const testResult = await trae2.connectAction("trae", "test-models");
+assert.deepEqual(testResult.results.map(r => [r.id, r.verdict]), [["glm-5.2", "available"]], "探针：最小请求判可用");
+rmSync(join(tmpdir(), "trae-fixture-sync2-" + process.pid), { recursive: true, force: true });
+
 // ── 清理 fixture ─────────────────────────────────────────────────────────────
 for (const kind of ["plain", "encrypted", "us", "empty", "conn"]) {
 	try { rmSync(join(tmpdir(), `trae-fixture-${kind}-${process.pid}`), { recursive: true, force: true }); } catch {}
