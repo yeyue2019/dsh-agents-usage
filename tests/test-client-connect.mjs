@@ -157,6 +157,10 @@ assert.deepEqual(actions.at(-1), { provider: "trae", action: "test-models", payl
 // 这里断言点击后第一次渲染的树（body 读到的是已设置的判定）。
 const testedTree = view.render(view.h(section.Component, props));
 assert.equal(view.textOf(testedTree).includes("可用"), true, "测试判定显示在模型行上");
+// 判定独占一行（不在思考强度同一行）+ 测试中指示
+const rowNodes = view.findAll(testedTree, node => node.type === "div" && node.props.role === "row");
+assert.equal(rowNodes.some(node => view.textOf(node).includes("可用")), true, "判定行存在");
+assert.equal(view.textOf(testedTree).includes("测试中…") === false, true, "非测试态不显示测试中");
 
 // ── 测试模型按钮 ────────────────────────────────────────────────────────────
 const testButton = view.findAll(await renderSettled(), node => node.type === "button" && view.textOf(node) === "测试已勾选")[0];
