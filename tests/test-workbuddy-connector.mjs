@@ -253,4 +253,25 @@ try {
 	globalThis.fetch = realFetch;
 }
 
+// ── 对话桥：chatReady / 测试（按配置发请求）─────────────────────────────────
+{
+	const bridged = connectorMod.createWorkBuddyConnector({ io: fs, now: clock, store, client });
+	assert.equal((await bridged.connectState("workbuddy")).chatReady, false, "未接桥 chatReady=false");
+	const probes = [];
+	bridged.setChatBridge({
+		probe: async (request, signal) => {
+			probes.push(request);
+			return { ok: true, status: 200, retryAfter: null, response: { body: new Response("data: chunk").body } };
+		}
+	});
+	assert.equal((await bridged.connectState("workbuddy")).chatReady, true, "接桥后 chatReady=true");
+	const result = await bridged.connectAction("workbuddy", "test-models");
+	assert.deepEqual(result.results.map(r => [r.id, r.verdict]), [["glm-5.3", "available"]], "探针：可用");
+	assert.equal(probes[0].body.reasoning_effort, "high", "探针带上目录行的默认思考强度");
+	assert.equal(typeof probes[0].credential.accessToken === "string" && probes[0].credential.accessToken.length > 0, true, "探针带凭据（走凭据层，含续期）");
+	const single = await bridged.connectAction("workbuddy", "test-models", { ids: ["hy3"] });
+	assert.deepEqual(single.results.map(r => r.id), ["hy3"], "行内单测只测该模型");
+	assert.equal(probes.at(-1).body.reasoning_effort, undefined, "无默认档的模型不带 reasoning_effort（不编造）");
+}
+
 assert.summary();

@@ -19,5 +19,5 @@
 
 - 单账号、国内版：账号池 / 自动签到 / 生图 / 联网搜索 / CLI 桥 / 设备 SDK / 福利领取都不进调用面；国际版凭据如实拒绝。
 - 凭据落盘口径：上游是明文 JSON（0600 + Windows ACL）；本连接器**先封存再落盘**（Windows DPAPI CurrentUser / 其它平台 AES-256-GCM + 0600 密钥文件）——项目红线「先恢复加密层再谈功能」。
-- 对话路由**尚未接管**（第二步）：自写适配器 + 上游 shim 装配 + 模型测试；完成后才能卸 WorkBuddy 桥。第一步页签的真实功能：登录（桌面端检测 / OAuth / 退出）、积分、手动签到、同步模型、勾选。
+- 对话路由**已接管**（第二步）：`chat.js` 装配上游 `WorkBuddyUpstreamClient` + `createWorkBuddyShim`（回环 OpenAI 兼容服务，store 只是一个 `resolve()` 门面指向我们的凭据层）+ **自写适配器** `adapter.js`（DSH 官方扩展点：PiAiAdapter + createProvider + openAICompletionsApi；档位口径见文件头；profile 必须带正的 `streamIdleTimeoutMs`——DSH 0.3.0 的流式看门狗要求，缺了在发请求前就抛错，真机运行时冒烟抓到的）。路由 id `workbuddy`；模型测试走 `probe.js`（上游 probeChat，按目录行默认思考强度发最小请求；渠道校验 11128 归「本次未测出」）。**已用真实 DSH 0.3.0-rc.1 核心包做运行时冒烟**：providerInfo / listModels / resolveModel（档位与默认档通告正确）/ prepareCall / 启用集合收窄 / stream 走完到网络边界全部通过。桥在场时让位，卸桥重启后接管。
 - 未验证：真机上加密桌面凭据的 at-rest 取密钥（需要已安装的桌面端）；OAuth 在真机的完整往返；上游 `fetchModels` 的 CN 名册形状（本机实测前只按上游解析器口径写测试）。
