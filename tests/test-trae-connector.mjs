@@ -280,10 +280,23 @@ assert.equal(synced[2][0].contextWindow, 1000000, "更大上下文映射服务�
 let testErr = null;
 try { await trae2.connectAction("trae", "test-models"); } catch (e) { testErr = e; }
 assert.equal(testErr?.code, "subusage/unknown-provider", "未接管对话路由时测试按钮如实拒绝");
-trae2.setChatStream(async () => ({ ok: true, response: { text: async () => JSON.stringify({ choices: [{ message: { content: "ok" } }] }) } }));
+const probeBodies = [];
+trae2.setChatStream(async body => {
+	probeBodies.push(JSON.parse(body));
+	return { ok: true, response: { text: async () => JSON.stringify({ choices: [{ message: { content: "ok" } }] }) } };
+});
 responses = { ...responses, "web_user_ent_usage": { usage_summary: { total_amount: 600, consumed_amount: 60 }, user_entitlement_pack_list: [] } };
 const testResult = await trae2.connectAction("trae", "test-models");
 assert.deepEqual(testResult.results.map(r => [r.id, r.verdict]), [["glm-5.2", "available"]], "探针：最小请求判可用");
+// 按当前配置发：默认思考档进请求体；开了更大上下文的模型附带 1 万 token 输入。
+assert.equal(probeBodies[0].reasoning_effort, "high", "探针带上该模型配置的默认思考强度");
+assert.equal(probeBodies[0].messages[0].content.startsWith("ping x x"), true, "更大上下文打开 → 附带输入（上游最小探测档）");
+assert.equal(probeBodies[0].messages[0].content.length > 10_000, true, "附带输入量级正确（1 万 token 档）");
+await trae2.connectAction("trae", "save-models", { enabledModelIds: ["glm-5.2"], contextMaxIds: [] });
+await trae2.connectAction("trae", "test-models", { ids: ["glm-5.2"] });
+assert.equal(probeBodies.at(-1).reasoning_effort, "high", "行内单测同样带思考强度");
+assert.equal(probeBodies.at(-1).messages[0].content, "ping", "更大上下文关闭 → 最小输入");
+await trae2.connectAction("trae", "save-models", { enabledModelIds: ["glm-5.2"], contextMaxIds: ["glm-5.2"] });
 rmSync(join(tmpdir(), "trae-fixture-sync2-" + process.pid), { recursive: true, force: true });
 
 // ── 清理 fixture ─────────────────────────────────────────────────────────────

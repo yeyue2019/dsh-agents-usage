@@ -12,6 +12,6 @@
 ## 与上游的已知差异
 
 - 单账号：账号池 / 轮换 / 中继 / 生图 / 统计 / 活动日志不进调用面。
-- 会话路由（`doubao` provider、shim、三行帧协议、工具提示词模拟）**尚未接管**——第二步做；届时豆包桥才能卸载。第一步豆包页签的真实功能：扫码登录、积分、签到（浏览器领取）、同步模型、勾选。
+- 会话路由**已接管**（第二步）：`chat.js` 装配 `createDoubaoShim`（回环 OpenAI 兼容服务 + 豆包方言）→ `createDoubaoAdapter`（PiAiAdapter），路由 id `doubao`（与现役桥一致，保住已有会话）；不调 `registerConfigurableProviders` / `registerModelDiscovery`。模型目录由 discovery 提供（远端菜单 + 静态兜底），勾选经 `setEnabledModelIds` 即时作用。模型测试走 shim 的 OpenAI 兼容端点（`probe.js`，按目录行默认思考档发最小请求；风控滑块/额度用尽归「被限流」，5xx/策略拒绝/超时归「本次未测出」）。**已用真实 DSH 0.3.0-rc.1 核心包做过运行时冒烟**（装配 / listModels / resolveModel / prepareCall / 启用集合收窄全部通过）。现役豆包桥在场时让位，卸桥重启后自动接管。
 - 上游钉死的版本串（`SamanthaDoubao/<ver>`、runtime 版本）随豆包发版要动——错误码 710022004 出现时先查版本。
 - 未验证：DPAPI 密封在真实 `~/.dsh` 下的读写（测试走沙箱+注入）；无头浏览器签到在真机的成功率（上游近版活跃改动区）。

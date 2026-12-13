@@ -222,6 +222,28 @@ const doubaoBatch = view.findAll(doubaoSettled, node => node.type === "button" &
 assert.equal(doubaoBatch?.props.disabled === true, true, "豆包测试按钮因 chatReady:false 置灰");
 view.keysUnique(doubaoSettled, assert, "接入栏目（豆包）");
 
+// ── 路由接管后（chatReady:true）：豆包测试按钮可用 ─────────────────────────────
+{
+	const real = props.connect;
+	props.connect = { read: async p => (p === "doubao" ? { provider: "doubao", login: { state: "signed-in" }, checkin: null, catalog: [{ id: "Doubao-Seed-2.1-Pro", name: "豆包 2.1 Pro", rate: "0.65x", contextWindow: 256000, efforts: ["low", "mid", "high"], defaultEffort: "high", reasoningSupported: true }], enabledModelIds: [], chatReady: true, updatedAt: AT } : real.read(p)), action: real.action };
+	view.render(view.h(section.Component, props));
+	await settle(); await settle();
+	let tree = view.render(view.h(section.Component, props));
+	const tab = view.findAll(tree, node => node.props.role === "tab" && node.key === "doubao")[0];
+	tab.props.onClick();
+	tree = await renderSettled();
+	const batch = view.findAll(tree, node => node.type === "button" && node.props["aria-label"] === "测试")[0];
+	assert.equal(batch?.props.disabled === true, false, "接管后批量测试按钮可用");
+	const row = view.findAll(tree, node => node.type === "button" && node.props["aria-label"] === "豆包 2.1 Pro 测试")[0];
+	assert.equal(row?.props.disabled === true, false, "接管后行内测试按钮可用");
+	assert.equal(view.textOf(tree).includes("中"), true, "豆包 mid 档显示为「中」");
+	props.connect = real;
+	view.render(view.h(section.Component, props));
+	await settle(); await settle();
+	view.render(view.h(section.Component, props));
+	await settle(); await settle();
+}
+
 // ── 切回 WorkBuddy：占位恢复，不残留 Trae 数据 ──────────────────────────────
 const beforeSwitch = view.render(view.h(section.Component, props));
 const wbTab = view.findAll(beforeSwitch, node => node.props.role === "tab" && node.key === "workbuddy")[0];

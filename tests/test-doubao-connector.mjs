@@ -138,6 +138,40 @@ let unsupported = null;
 try { await connector.connectState("trae"); } catch (e) { unsupported = e; }
 assert.equal(unsupported === null, true, "trae 走它自己的连接器（豆包 connectState 不越界）");
 
+// ── 对话桥：chatReady / 测试 / 钩子 ───────────────────────────────────────────
+{
+	const synced = [];
+	const selected = [];
+	const probes = [];
+	const bridged = connectorMod.createDoubaoConnector({
+		io, now: clock,
+		onModelsSynced: () => synced.push(true),
+		onSelectionChanged: ids => selected.push(ids)
+	});
+	let testErr = null;
+	try { await bridged.connectAction("doubao", "test-models"); } catch (e) { testErr = e; }
+	assert.equal(testErr?.code, "subusage/unknown-provider", "未接管对话路由时测试按钮如实拒绝");
+	assert.equal((await bridged.connectState("doubao")).chatReady, false, "未接桥 chatReady=false");
+	bridged.setChatBridge({
+		probe: async request => {
+			probes.push(request);
+			return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', { status: 200 });
+		}
+	});
+	assert.equal((await bridged.connectState("doubao")).chatReady, true, "接桥后 chatReady=true");
+	const testResult = await bridged.connectAction("doubao", "test-models");
+	assert.deepEqual(testResult.results.map(r => [r.id, r.verdict]), [["Doubao-Seed-2.1-Pro", "available"]], "探针：可用");
+	assert.equal(probes[0].reasoningEffort, "high", "探针带上目录行的默认思考强度");
+	const single = await bridged.connectAction("doubao", "test-models", { ids: ["Doubao-Seed-2.1-Pro"] });
+	assert.equal(single.results.length, 1, "行内单测只测该模型");
+	await bridged.connectAction("doubao", "save-models", { enabledModelIds: ["Doubao-Seed-2.1-Pro"] });
+	assert.deepEqual(selected.at(-1), ["Doubao-Seed-2.1-Pro"], "勾选即时通知对话适配器");
+	await bridged.connectAction("doubao", "save-models", { enabledModelIds: [] });
+	assert.equal(selected.at(-1), undefined, "空集合 = 从未配置 → 通知服务全部");
+	await bridged.connectAction("doubao", "sync-models");
+	assert.equal(synced.length, 1, "同步后通知适配器失效");
+}
+
 // ── 设置双 parse 幂等 ───────────────────────────────────────────────────────
 const parsed = settingsMod.parseSettings(savedRaw);
 const reparsed = settingsMod.parseSettings(parsed);
