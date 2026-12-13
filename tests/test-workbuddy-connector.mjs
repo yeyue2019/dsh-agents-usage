@@ -1,6 +1,6 @@
 // tests/test-workbuddy-connector.mjs —— WorkBuddy 连接器回归（零网络：上游客户端 / 文件系统 / 封存全打桩）。
 // 覆盖：凭据取舍（桌面端 vs 自有副本）、续期落盘（封存）、加密桌面文件无密钥、国际版拒绝、
-// 积分归一（月度包 + 一次性礼包注记）、失败语义、签到、目录同步、勾选、OAuth 发起/轮询、退出。
+// 积分归一（月度包 + 一次性礼包聚合窗口；不画余额行）、失败语义、签到、目录同步、勾选、OAuth 发起/轮询、退出。
 import { loadLibModule, makeAssert } from "./helpers.mjs";
 
 const assert = makeAssert();
@@ -169,8 +169,8 @@ assert.equal("resetsAt" in entry.windows[1], false, "礼包到期不是重置：
 assert.equal(entry.extras[0]?.kind, "note", "礼包剩余写成注记");
 assert.equal(entry.extras[0]?.value.includes("运营礼包：剩余 30 credits"), true, "注记写明礼包剩余");
 assert.equal(entry.extras[0]?.value.includes("最近到期"), true, "注记带最近到期日");
-assert.equal(entry.extras[1]?.kind, "balance", "总积分作为余额行");
-assert.equal(entry.extras[1]?.value, "1500 credits", "余额取上游 total");
+assert.equal(entry.extras.length, 1, "只有注记：WorkBuddy 不画余额行（用户决定）");
+assert.equal(entry.extras.some(row => row.kind === "balance"), false, "上游 total 不作为余额行");
 
 // 真实账号形状：10 个同名裂变包（剩 80.26 + 9×100）+ 月度 500 —— 980.26 必须看得见
 const real = connectorMod.normalizeWorkBuddyCredits({ total: 1480.26000066, packages: [
@@ -182,12 +182,12 @@ assert.equal(real.windows[1].label, "运营裂变包 ×10", "同名礼包窗口�
 assert.equal(real.windows[1].detail.limit, 1000, "礼包聚合上限 1000");
 assert.equal(real.windows[1].detail.used, 19.74, "礼包聚合已用 19.74");
 assert.equal(real.extras[0]?.value.includes("剩余 980.26 credits（10 个）"), true, "注记写明 980.26 剩余");
-assert.equal(real.extras[1]?.value, "1480.26 credits", "余额 = 上游 total（两位小数）");
+assert.equal(real.extras.some(row => row.kind === "balance"), false, "不画余额行");
 
-// 只有总积分、没有可画窗口：只给余额，不失败也不画 OK 窗口
-const balanceOnly = connectorMod.normalizeWorkBuddyCredits({ total: 12.5, packages: [] });
-assert.equal(balanceOnly.windows.length, 0, "无包时没有窗口");
-assert.deepEqual(balanceOnly.extras, [{ kind: "balance", value: "12.5 credits" }], "只有余额行");
+// 只有总积分、没有可画窗口：没有读数即失败（不拿 total 单独充数）
+let balanceOnly = null;
+try { connectorMod.normalizeWorkBuddyCredits({ total: 12.5, packages: [] }); } catch (e) { balanceOnly = e; }
+assert.equal(balanceOnly?.code, "subusage/response", "只有 total 没有可画窗口 → 失败");
 
 // 失败语义
 const failing = (error) => connectorMod.createWorkBuddyConnector({ io: fs, now: clock, store, client: { ...client, fetchCredits: async () => { throw error; } } });

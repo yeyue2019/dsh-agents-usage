@@ -318,7 +318,7 @@ view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
 	props.pollIntervalMs = 0;
 }
 
-// ── 对话路由注册状态（未就绪才提示）+ 积分：总积分余额行、礼包聚合窗口 ─────────
+// ── 对话路由注册状态（未就绪才提示）+ 积分：礼包聚合窗口（WorkBuddy 不画余额行）─────
 {
 	const real = props.connect;
 	const wbRead = chat => ({ provider: "workbuddy", login: { state: "signed-in" }, checkin: null, catalog: null, enabledModelIds: [], chatReady: chat.state === "ready", chat, updatedAt: AT });
@@ -329,7 +329,7 @@ view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
 			{ kind: "month", percent: 0, status: "ok", label: "个人体验版", detail: { used: 0, limit: 500, unit: "credits" } },
 			{ kind: "period", percent: 2, status: "ok", label: "运营裂变包 ×10", detail: { used: 19.74, limit: 1000, unit: "credits" } }
 		],
-		extras: [{ kind: "note", value: "运营裂变包：剩余 980.26 credits（10 个），最近到期 2026-12-31" }, { kind: "balance", value: "1480.26 credits" }]
+		extras: [{ kind: "note", value: "运营裂变包：剩余 980.26 credits（10 个），最近到期 2026-12-31" }]
 	})];
 	await props.usageStore.refresh(["workbuddy"], true);
 	// 切走再切回，触发页签重新读取
@@ -343,9 +343,9 @@ view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
 	const text = view.textOf(tree);
 	assert.equal(text.includes("对话路由"), true, "路由未就绪时显示对话路由状态行");
 	assert.equal(text.includes("注册失败：TypeError: adapter.listModels is not a function"), true, "状态行原样带出失败原因");
-	assert.equal(text.includes("余额") && text.includes("1480.26 credits"), true, "服务商页签显示总积分余额行");
 	assert.equal(text.includes("运营裂变包 ×10"), true, "礼包聚合窗口可见");
 	assert.equal(text.includes("剩余 980.26 credits"), true, "礼包剩余注记可见");
+	assert.equal(text.includes("余额"), false, "WorkBuddy 不显示余额行（用户决定）");
 	view.keysUnique(tree, assert, "接入栏目（WorkBuddy 积分）");
 	// 就绪后状态行不再占地方
 	chat = { state: "ready", models: 17 };
