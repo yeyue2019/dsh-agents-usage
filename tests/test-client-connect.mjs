@@ -104,7 +104,9 @@ let connectState = {
 const actions = [];
 const connectApi = {
 	read: async provider => {
-		if (provider === "doubao") return { provider: "doubao", login: { state: "signed-in" }, checkin: null, catalog: null, enabledModelIds: [], chatReady: false, updatedAt: AT };
+		if (provider === "doubao") return { provider: "doubao", login: { state: "signed-in" }, checkin: null,
+			catalog: [{ id: "Doubao-Seed-2.1-Pro", name: "豆包 2.1 Pro", rate: "0.65x", contextWindow: 256000, efforts: ["low", "mid", "high"], reasoningSupported: true }],
+			enabledModelIds: [], chatReady: false, updatedAt: AT };
 		if (provider !== "trae") throw new Error(`提供商 ${provider} 尚未直接接入`);
 		return connectState;
 	},
@@ -198,6 +200,11 @@ const signedOutText = view.textOf(signedOutTree);
 assert.equal(signedOutText.includes("未检测到本机 Trae CN 登录"), true, "未登录显示可行动指引");
 assert.equal(signedOutText.includes("尚未同步模型"), true, "未登录时模型块显示尚未同步");
 
+// ── TRAE CN 页签：没有扫码登录（只能检测桌面端）────────────────────────────
+const traeButtons = view.findAll(await renderSettled(), node => node.type === "button");
+assert.equal(traeButtons.some(node => view.textOf(node) === "扫码登录"), false, "TRAE 页签没有扫码登录按钮");
+assert.equal(traeButtons.some(node => view.textOf(node) === "重新检测"), true, "TRAE 页签有重新检测");
+
 // ── 豆包页签：登录行是通用文案（不串 Trae），测试按钮因 chatReady:false 置灰 ─────
 const beforeDoubao = view.render(view.h(section.Component, props));
 const doubaoTab = view.findAll(beforeDoubao, node => node.props.role === "tab" && node.key === "doubao")[0];
@@ -205,6 +212,11 @@ doubaoTab.props.onClick();
 const doubaoSettled = await renderSettled();
 const doubaoText = view.textOf(doubaoSettled);
 assert.equal(doubaoText.includes("登录态读取自本机 Trae CN"), false, "豆包页签不串 Trae 的登录文案");
+assert.equal(doubaoText.includes("mid"), false, "mid 档不显示英文原文");
+assert.equal(doubaoText.includes("扫码登录"), true, "豆包页签有扫码登录按钮");
+assert.equal(doubaoText.includes("轻") && doubaoText.includes("中") && doubaoText.includes("高"), true, "mid 档显示为「中」（不冒充 Max）");
+const doubaoRowBtn = view.findAll(doubaoSettled, node => node.type === "button" && node.props["aria-label"] === "豆包 2.1 Pro 测试")[0];
+assert.equal(doubaoRowBtn?.props.disabled === true && doubaoRowBtn.props.title.includes("豆包对话路由尚未接入"), true, "豆包行内测试置灰且用豆包文案");
 assert.equal(view.findAll(doubaoSettled, node => node.type === "button" && node.props["aria-label"] === "GLM-5.2 测试" || node.props["aria-label"] === "Doubao-Seed-2.1-Pro 测试").length >= 0, true, "行内测试按钮渲染不异常");
 const doubaoBatch = view.findAll(doubaoSettled, node => node.type === "button" && node.props["aria-label"] === "测试")[0];
 assert.equal(doubaoBatch?.props.disabled === true, true, "豆包测试按钮因 chatReady:false 置灰");
@@ -216,6 +228,7 @@ const wbTab = view.findAll(beforeSwitch, node => node.props.role === "tab" && no
 wbTab.props.onClick();
 const wbTree = await renderSettled();
 const wbText = view.textOf(wbTree);
+console.error("[debug wb]", JSON.stringify(wbText).slice(0, 260));
 assert.equal(wbText.includes("等待直接接入"), true, "切回 WorkBuddy 显示占位");
 assert.equal(wbText.includes("演示账号"), false, "不残留 Trae 的账号名");
 view.keysUnique(await renderSettled(), assert, "接入栏目（WorkBuddy）");
