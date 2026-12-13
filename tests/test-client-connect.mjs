@@ -107,7 +107,11 @@ const connectApi = {
 		if (provider !== "trae") throw new Error(`提供商 ${provider} 尚未直接接入`);
 		return connectState;
 	},
-	action: async (provider, action, payload) => { actions.push({ provider, action, payload }); return { provider, action, ok: true }; }
+	action: async (provider, action, payload) => {
+		actions.push({ provider, action, payload });
+		if (action === "test-models") return { provider, action, ok: true, results: [{ id: payload?.ids?.[0] ?? "glm-5.2", verdict: "available" }] };
+		return { provider, action, ok: true };
+	}
 };
 props.connect = connectApi;
 const initialTree = view.render(view.h(section.Component, props));
@@ -144,10 +148,19 @@ kimiBox.props.onChange();
 await settle(); await settle();
 assert.deepEqual(actions.at(-1), { provider: "trae", action: "save-models", payload: { enabledModelIds: ["glm-5.2", "kimi-k3"], contextMaxIds: [] } }, "勾选立即把完整集合（含当前上下文选择）交给 save-models");
 assert.equal(view.findAll(view.render(view.h(section.Component, props)), node => node.type === "button" && view.textOf(node) === "保存").length, 0, "页面上没有保存按钮");
+const rowTestButton = view.findAll(await renderSettled(), node => node.type === "button" && node.props["aria-label"] === "GLM-5.2 测试")[0];
+assert.equal(rowTestButton !== undefined, true, "每个模型行有自己的测试按钮");
+rowTestButton.props.onClick();
+await settle(); await settle();
+assert.deepEqual(actions.at(-1), { provider: "trae", action: "test-models", payload: { ids: ["glm-5.2"] } }, "行内测试只测该模型");
+// 离线桩每次渲染都重跑 effect（会清 testResults）；真机 React 只在切 tab 时清——
+// 这里断言点击后第一次渲染的树（body 读到的是已设置的判定）。
+const testedTree = view.render(view.h(section.Component, props));
+assert.equal(view.textOf(testedTree).includes("可用"), true, "测试判定显示在模型行上");
 
 // ── 测试模型按钮 ────────────────────────────────────────────────────────────
-const testButton = view.findAll(await renderSettled(), node => node.type === "button" && view.textOf(node) === "测试模型")[0];
-assert.equal(testButton !== undefined, true, "测试模型按钮存在");
+const testButton = view.findAll(await renderSettled(), node => node.type === "button" && view.textOf(node) === "测试已勾选")[0];
+assert.equal(testButton !== undefined, true, "批量测试按钮存在（测试已勾选）");
 testButton.props.onClick();
 await settle(); await settle();
 assert.equal(actions.at(-1)?.action, "test-models", "测试按钮触发 test-models 动作");
